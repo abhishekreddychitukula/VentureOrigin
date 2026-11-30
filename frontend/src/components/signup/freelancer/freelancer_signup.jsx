@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
+import { BASE_URL, setAuthSession } from "../../dashboard/api";
 import "./freelancer_sigup.css";
 
 const FreelancerSignup = ({ onLogin = () => {} }) => {
@@ -28,7 +29,7 @@ const FreelancerSignup = ({ onLogin = () => {} }) => {
     setError("");
 
     try {
-      const response = await fetch("http://localhost:3000/freelancer/signup", {
+      const response = await fetch(`${BASE_URL}/freelancer/signup`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -38,48 +39,32 @@ const FreelancerSignup = ({ onLogin = () => {} }) => {
 
       const data = await response.json();
 
-      const trySignin = async () => {
-        const signinResponse = await fetch(
-          "http://localhost:3000/freelancer/signin",
-          {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-              email: formData.email,
-              password: formData.password,
-            }),
-          },
-        );
-
-        const signinData = await signinResponse.json();
-
-        if (signinResponse.ok && signinData.token) {
-          onLogin(signinData.token, "freelancer");
-          localStorage.setItem("authtoken", signinData.token);
-          navigate("/freelancer/dashboard");
-          return true;
-        }
-
-        return false;
-      };
-
-      if (response.ok || data.message === "User already exists") {
-        const signedIn = await trySignin();
-        if (!signedIn) {
-          setError(
-            "Account exists, but sign in failed. Please verify your password.",
-          );
-        }
-      } else {
-        setError(
-          (data.error ? `${data.message}: ${data.error}` : data.message) ||
-            "Sign up failed",
-        );
+      if (!response.ok) {
+        setError(data.message || "Sign up failed");
+        return;
       }
-    } catch (err) {
-      setError(`Network error. Please try again. ${err}`);
+
+      const signinResponse = await fetch(`${BASE_URL}/freelancer/signin`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          email: formData.email,
+          password: formData.password,
+        }),
+      });
+
+      const signinData = await signinResponse.json();
+      if (signinResponse.ok && signinData.token) {
+        onLogin(signinData.token, "freelancer");
+        setAuthSession(signinData.token, "freelancer");
+        navigate("/freelancer/dashboard");
+      } else {
+        setError(signinData.message || "Account created, please sign in.");
+      }
+    } catch {
+      setError("Network error. Please try again.");
     } finally {
       setLoading(false);
     }
@@ -185,7 +170,7 @@ const FreelancerSignup = ({ onLogin = () => {} }) => {
         <div className="auth-footer">
           <p>
             Already have an account?{" "}
-            <Link to="/freelancer_signin" className="auth-link">
+            <Link to="/freelancer/signin" className="auth-link">
               Sign in here
             </Link>
           </p>

@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
+import { BASE_URL, setAuthSession } from "../../dashboard/api";
 import "./investor_signup.css";
 
 const InvestorSignup = ({ onLogin = () => {} }) => {
@@ -26,7 +27,7 @@ const InvestorSignup = ({ onLogin = () => {} }) => {
     setError("");
 
     try {
-      const response = await fetch("http://localhost:3000/investor/signup", {
+      const response = await fetch(`${BASE_URL}/investor/signup`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -36,44 +37,31 @@ const InvestorSignup = ({ onLogin = () => {} }) => {
 
       const data = await response.json();
 
-      const trySignin = async () => {
-        const signinResponse = await fetch(
-          "http://localhost:3000/investor/signin",
-          {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-              email: formData.email,
-              password: formData.password,
-            }),
-          },
-        );
-
-        const signinData = await signinResponse.json();
-
-        if (signinResponse.ok && signinData.token) {
-          onLogin(signinData.token, "investor");
-          localStorage.setItem("authtoken", signinData.token);
-          navigate("/investor/dashboard");
-          return true;
-        }
-
-        return false;
-      };
-
-      if (response.ok || data.message === "User already exists") {
-        const signedIn = await trySignin();
-        if (!signedIn) {
-          setError(
-            "Account exists, but sign in failed. Please verify your password.",
-          );
-        }
-      } else {
+      if (!response.ok) {
         setError(data.message || "Sign up failed");
+        return;
       }
-    } catch (err) {
+
+      const signinResponse = await fetch(`${BASE_URL}/investor/signin`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          email: formData.email,
+          password: formData.password,
+        }),
+      });
+
+      const signinData = await signinResponse.json();
+      if (signinResponse.ok && signinData.token) {
+        onLogin(signinData.token, "investor");
+        setAuthSession(signinData.token, "investor");
+        navigate("/investor/dashboard");
+      } else {
+        setError(signinData.message || "Account created, please sign in.");
+      }
+    } catch {
       setError("Network error. Please try again.");
     } finally {
       setLoading(false);
@@ -157,7 +145,7 @@ const InvestorSignup = ({ onLogin = () => {} }) => {
         <div className="auth-footer">
           <p>
             Already have an account?{" "}
-            <Link to="/investor_signin" className="auth-link">
+            <Link to="/investor/signin" className="auth-link">
               Sign in here
             </Link>
           </p>

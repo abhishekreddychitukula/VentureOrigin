@@ -1,879 +1,79 @@
-﻿import React, { useEffect, useMemo, useState } from "react";
+﻿import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { io } from "socket.io-client";
 import {
-  apiFetch,
-  toggleFollow,
-  unfollow,
-  toggleLike,
-  unlike,
+  BASE_URL,
+  acceptJoinRequest,
   addComment,
-  toggleSave,
+  apiFetch,
+  clearAuthSession,
+  declineJoinRequest,
+  getAuthRole,
+  getAuthToken,
+  getComments,
+  getConversations,
+  getMyProfile,
+  getSocialState,
   getStats,
+  getTeamMessages,
+  getTeams,
+  sendTeamMessage,
+  toggleFollow,
+  toggleLike,
+  toggleSave,
+  unfollow,
+  unlike,
+  updateMyProfile,
 } from "./api";
-import "./social-dashboard.css";
+import Avatar from "./Avatar";
 import Chat from "./Chat";
-import Navbar from "./Navbar";
+import CommentsModal from "./CommentsModal";
+import ComposerCard from "./ComposerCard";
+import CreateTeamModal from "./CreateTeamModal";
+import ExploreReels from "./ExploreReels";
+import IdeaCard from "./IdeaCard";
+import IdeaDetailModal from "./IdeaDetailModal";
+import InboxView from "./InboxView";
+import JoinTeamModal from "./JoinTeamModal";
+import OtherUserProfile from "./OtherUserProfile";
+import ProfileView from "./ProfileView";
+import Sidebar from "./Sidebar";
+import {
+  INITIAL_COMPOSER,
+  ROLE_CONFIG,
+  authorIdOf,
+  decodeJwtPayload,
+  fullNameOf,
+  getRoleLabel,
+  ideaIdOf,
+  sortIdeas,
+} from "./utils";
+import "./social-dashboard.css";
 
-const ROLE_CONFIG = {
-  inovator: {
-    label: "Innovator",
-    feedEndpoint: "/inovator/ideas",
-    signinPath: "/inovator/signin",
-    searchEndpoint: "/inovator/search_user",
-    createEndpoint: "/inovator/add_idea",
-    updateEndpoint: "/inovator/add_update",
-    deleteEndpoint: "/inovator/delete-idea",
-    joinEndpoint: "/inovator/join_team",
-    remoteInboxEndpoints: [
-      "/inovator/mvp_applications",
-      "/inovator/join_requests",
-    ],
-    tagline: "Build the next thing people will follow.",
-  },
-  investor: {
-    label: "Investor",
-    feedEndpoint: "/investor/ideas",
-    signinPath: "/investor/signin",
-    searchEndpoint: "/investor/search_user",
-    joinEndpoint: "/investor/join_team",
-    remoteInboxEndpoints: [],
-    tagline: "Track promising ideas before everyone else.",
-  },
-  freelancer: {
-    label: "Freelancer",
-    feedEndpoint: "/freelancer/ideas",
-    signinPath: "/freelancer/signin",
-    searchEndpoint: "/freelancer/search_user",
-    applyEndpoint: "/freelancer/mvp_application",
-    joinEndpoint: "/freelancer/join_team",
-    remoteInboxEndpoints: [],
-    tagline: "Find open ideas and build with the right team.",
-  },
-};
-
-const INITIAL_COMPOSER = {
-  title: "",
-  idea: "",
-  problem_statment: "",
-  description: "",
-  do_you_have_mvp: "no",
-  do_you_have_team: "no",
-};
-
-function stateKey(role) {
-  return `ost-dashboard-${role}-social`;
-}
-
-function safeParse(value, fallback) {
-  try {
-    return value ? JSON.parse(value) : fallback;
-  } catch {
-    return fallback;
-  }
-}
-
-function decodeJwtPayload(token) {
-  if (!token || !token.includes(".")) return null;
-  try {
-    const payload = token.split(".")[1];
-    const normalized = payload.replace(/-/g, "+").replace(/_/g, "/");
-    const padded = normalized + "=".repeat((4 - (normalized.length % 4)) % 4);
-    return JSON.parse(window.atob(padded));
-  } catch {
-    return null;
-  }
-}
-
-function createProfile(role) {
+function createActivity(type, title, body, icon = "•") {
   return {
-    displayName: `${ROLE_CONFIG[role].label} User`,
-    email: "",
-    education: "",
-    skills: "",
-    experience: "",
-    bio: "",
-  };
-}
-
-function loadState(role) {
-  const stored = safeParse(localStorage.getItem(stateKey(role)), null);
-  if (stored) {
-    return {
-      followingIds: stored.followingIds || [],
-      likedIds: stored.likedIds || [],
-      savedIds: stored.savedIds || [],
-      commentsByIdea: stored.commentsByIdea || {},
-      inbox: stored.inbox || [],
-      profile: stored.profile || createProfile(role),
-      activeIdeaId: stored.activeIdeaId || null,
-    };
-  }
-
-  return {
-    followingIds: [],
-    likedIds: [],
-    savedIds: [],
-    commentsByIdea: {},
-    inbox: [],
-    profile: createProfile(role),
-    activeIdeaId: null,
-  };
-}
-
-function persistEvent(type, idea, body) {
-  const labels = {
-    follow: `Following ${idea.authorLabel}`,
-    like: `Liked ${idea.title}`,
-    save: `Saved ${idea.title}`,
-    comment: `Commented on ${idea.title}`,
-    apply: `Applied to ${idea.title}`,
-    join: `Join request sent for ${idea.title}`,
-    idea: `Posted ${idea.title}`,
-    profile: "Updated profile",
-  };
-
-  return {
-    id: `${type}-${Date.now()}`,
-    icon: idea.icon || "•",
-    title: labels[type] || "Update",
+    id: `${type}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    icon,
+    title,
     body,
     at: new Date().toISOString(),
   };
 }
 
-function ideaIdOf(idea) {
-  return String(idea._id || idea.id || "");
-}
-
-function authorIdOf(idea) {
-  return String(
-    idea.inovatorId || idea.inovator_id || idea._id || idea.id || "",
-  );
-}
-
-function shortId(value) {
+function FeedSkeleton() {
   return (
-    String(value || "")
-      .slice(-4)
-      .toUpperCase() || "0000"
-  );
-}
-
-function initials(value) {
-  const parts = String(value || "")
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean);
-  if (!parts.length) return "AR";
-  return parts
-    .slice(0, 2)
-    .map((part) => part[0].toUpperCase())
-    .join("");
-}
-
-function authorLabel(idea) {
-  return `Innovator ${shortId(authorIdOf(idea))}`;
-}
-
-function formatTime(value) {
-  if (!value) return "recent";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "recent";
-  const minutes = Math.max(
-    1,
-    Math.round((Date.now() - date.getTime()) / 60000),
-  );
-  if (minutes < 60) return `${minutes}m ago`;
-  const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours}h ago`;
-  return `${Math.round(hours / 24)}d ago`;
-}
-
-function sortIdeas(ideas) {
-  return [...ideas].sort(
-    (a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0),
-  );
-}
-
-function buildComments(state, ideaId) {
-  return state.commentsByIdea[ideaId] || [];
-}
-
-function getRoleFromUser(user) {
-  if (user.skill_stack) return "Freelancer";
-  return user.firstname || user.lastname ? "Platform user" : "User";
-}
-
-function SocialStories({ ideas, followingIds, onToggleFollow }) {
-  const uniqueIdeas = useMemo(() => {
-    const seen = new Map();
-    ideas.forEach((idea) => {
-      const key = authorIdOf(idea);
-      if (!seen.has(key)) seen.set(key, idea);
-    });
-    return Array.from(seen.values());
-  }, [ideas]);
-
-  return (
-    <section className="stories-shell">
-      {uniqueIdeas.slice(0, 8).map((idea) => {
-        const id = authorIdOf(idea);
-        const active = followingIds.includes(id);
-        const label = `#${shortId(id)}`;
-        return (
-          <button
-            key={id}
-            type="button"
-            className={`story-chip ${active ? "story-chip--active" : ""}`}
-            onClick={() => onToggleFollow(idea)}
-          >
-            <span
-              className={`story-avatar ${active ? "story-avatar--active" : ""}`}
-            >
-              {initials(label)}
-            </span>
-            <span>{label}</span>
-          </button>
-        );
-      })}
-    </section>
-  );
-}
-
-function ComposerCard({
-  value,
-  onChange,
-  onSubmit,
-  error,
-  submitting,
-  mode = "post",
-}) {
-  return (
-    <section className="composer-card">
-      <div className="composer-header">
-        <div>
-          <p className="eyebrow">Creator mode</p>
-          <h3>{mode === "edit" ? "Edit idea" : "Share a new idea"}</h3>
-          <p>Post something your followers can explore, save, and join.</p>
-        </div>
-        <span className="pill-badge">Live</span>
-      </div>
-      <div className="composer-grid">
-        <label>
-          Title
-          <input
-            name="title"
-            value={value.title}
-            onChange={onChange}
-            placeholder="Idea title"
-          />
-        </label>
-        <label>
-          Problem statement
-          <input
-            name="problem_statment"
-            value={value.problem_statment}
-            onChange={onChange}
-            placeholder="Problem you're solving"
-          />
-        </label>
-      </div>
-      <label>
-        Idea
-        <textarea
-          name="idea"
-          value={value.idea}
-          onChange={onChange}
-          placeholder="Describe the idea"
-        />
-      </label>
-      <label>
-        Description
-        <textarea
-          name="description"
-          value={value.description}
-          onChange={onChange}
-          placeholder="Add context, audience, and impact"
-        />
-      </label>
-      <div className="composer-grid">
-        <label>
-          MVP?
-          <select
-            name="do_you_have_mvp"
-            value={value.do_you_have_mvp}
-            onChange={onChange}
-          >
-            <option value="no">No</option>
-            <option value="yes">Yes</option>
-          </select>
-        </label>
-        <label>
-          Team ready?
-          <select
-            name="do_you_have_team"
-            value={value.do_you_have_team}
-            onChange={onChange}
-          >
-            <option value="no">No</option>
-            <option value="yes">Yes</option>
-          </select>
-        </label>
-      </div>
-      {error && <div className="dashboard-error">{error}</div>}
-      <button
-        type="button"
-        className="dashboard-primary"
-        disabled={submitting}
-        onClick={onSubmit}
-      >
-        {submitting
-          ? "Saving..."
-          : mode === "edit"
-            ? "Save changes"
-            : "Post idea"}
-      </button>
-    </section>
-  );
-}
-
-function IdeaCard({
-  role,
-  idea,
-  state,
-  commentDraft,
-  commentOpen,
-  canApply,
-  onToggleFollow,
-  onToggleLike,
-  onToggleSave,
-  onToggleComment,
-  onCommentChange,
-  onCommentSubmit,
-  onApply,
-  onJoin,
-  onOpenIdea,
-  onEdit,
-  onDelete,
-  isOwnIdea,
-}) {
-  const id = ideaIdOf(idea);
-  const authorId = authorIdOf(idea);
-  const author = authorLabel(idea);
-  const isLiked = state.likedIds.includes(id);
-  const isSaved = state.savedIds.includes(id);
-  const isFollowing = state.followingIds.includes(authorId);
-  const comments = buildComments(state, id);
-  const openToFreelancers = !idea.do_you_have_team;
-  const accent = openToFreelancers ? "#ff4f8b" : "#4f7cff";
-
-  return (
-    <article className="idea-card">
-      <div className="idea-card-header">
-        <button
-          type="button"
-          className={`story-avatar story-avatar--small ${isFollowing ? "story-avatar--active" : ""}`}
-          onClick={() => onToggleFollow(idea)}
-        >
-          {initials(author)}
-        </button>
-        <div className="idea-card-author">
-          <div className="idea-card-title-row">
-            <strong>{author}</strong>
-            <span className="idea-time">{formatTime(idea.createdAt)}</span>
-          </div>
-          <p>{idea.problem_statment}</p>
-        </div>
-        <button
-          type="button"
-          className={`pill-button ${isFollowing ? "pill-button--active" : ""}`}
-          onClick={() => onToggleFollow(idea)}
-        >
-          {isFollowing ? "Following" : "Follow"}
-        </button>
-      </div>
-
-      <div
-        className="idea-hero"
-        style={{
-          background: `linear-gradient(160deg, ${accent}20, rgba(8, 12, 22, 0.92))`,
-        }}
-      >
-        <div className="idea-hero-copy">
-          <span className="hero-tag">
-            {openToFreelancers ? "Open to freelancers" : "Team complete"}
-          </span>
-          <h3>{idea.title}</h3>
-          <p>{idea.idea || idea.description}</p>
-        </div>
-        <div className="idea-hero-badge">
-          <span>{role.toUpperCase()}</span>
-          <strong>{openToFreelancers ? "Recruiting" : "Closed"}</strong>
-          {idea.vedio && (
-            <a href={idea.vedio} target="_blank" rel="noreferrer">
-              Watch video
-            </a>
-          )}
-        </div>
-      </div>
-
-      <div className="idea-actions">
-        <button
-          type="button"
-          className={`action-button ${isLiked ? "action-button--active" : ""}`}
-          onClick={() => onToggleLike(idea)}
-        >
-          {isLiked ? "♥" : "♡"} Like
-        </button>
-        <button
-          type="button"
-          className={`action-button ${isSaved ? "action-button--active" : ""}`}
-          onClick={() => onToggleSave(idea)}
-        >
-          {isSaved ? "↗" : "⇪"} Save
-        </button>
-        <button
-          type="button"
-          className={`action-button ${commentOpen ? "action-button--active" : ""}`}
-          onClick={() => onToggleComment(id)}
-        >
-          ✎ Comment
-        </button>
-        {canApply && openToFreelancers && (
-          <button
-            type="button"
-            className="action-button action-button--highlight"
-            onClick={() => onApply(idea)}
-          >
-            Apply
-          </button>
-        )}
-        <button
-          type="button"
-          className="action-button action-button--highlight"
-          onClick={() => onJoin(idea)}
-        >
-          Join Team
-        </button>
-        <button
-          type="button"
-          className="action-button"
-          onClick={() => onOpenIdea(idea)}
-        >
-          Open
-        </button>
-        {isOwnIdea && role === "Innovator" && (
-          <>
-            <button
-              type="button"
-              className="action-button"
-              onClick={() => onEdit(idea)}
-            >
-              Edit
-            </button>
-            <button
-              type="button"
-              className="action-button"
-              onClick={() => onDelete(idea)}
-            >
-              Delete
-            </button>
-          </>
-        )}
-      </div>
-
-      <div className="idea-meta-row">
-        <span>{comments.length} comments</span>
-        <span>
-          {idea.do_you_have_team ? "Active team" : "Seeking collaborators"}
-        </span>
-      </div>
-
-      {commentOpen && (
-        <div className="comment-panel">
-          <div className="comment-list">
-            {comments.length ? (
-              comments.map((comment) => (
-                <div className="comment-item" key={comment.id}>
-                  <strong>{comment.author}</strong>
-                  <span>{comment.text}</span>
-                </div>
-              ))
-            ) : (
-              <p className="empty-state">
-                No comments yet. Start the discussion.
-              </p>
-            )}
-          </div>
-          <div className="comment-compose">
-            <input
-              type="text"
-              value={commentDraft}
-              onChange={(event) => onCommentChange(id, event.target.value)}
-              placeholder="Write a comment..."
-            />
-            <button
-              type="button"
-              className="pill-button pill-button--active"
-              onClick={() => onCommentSubmit(idea)}
-            >
-              Send
-            </button>
-          </div>
-        </div>
-      )}
-    </article>
-  );
-}
-
-function InboxView({ role, state, remoteInbox, tokenId }) {
-  const items = [...(remoteInbox || []), ...(state.inbox || [])].sort(
-    (a, b) => new Date(b.at || 0) - new Date(a.at || 0),
-  );
-
-  return (
-    <section className="panel-stack">
-      <div className="section-heading">
-        <div>
-          <p className="eyebrow">Inbox</p>
-          <h2>Activity and requests</h2>
-          <p>
-            Keep track of what you liked, saved, commented on, and submitted.
-          </p>
-        </div>
-      </div>
-      <div className="inbox-list">
-        {items.length ? (
-          items.map((item) => (
-            <article className="inbox-item" key={item.id}>
-              <div className="inbox-icon">{item.icon || "•"}</div>
-              <div className="inbox-copy">
-                <strong>{item.title}</strong>
-                <p>{item.body}</p>
-              </div>
-              <span className="idea-time">{formatTime(item.at)}</span>
-            </article>
-          ))
-        ) : (
-          <p className="empty-state">
-            No inbox activity yet. Actions you take will appear here.
-          </p>
-        )}
-      </div>
-      <div className="panel-note">
-        Signed in as {ROLE_CONFIG[role].label}. Innovator inbox also shows live
-        backend applications and join requests.
-      </div>
-      <div style={{ marginTop: 12 }}>
-        <Chat tokenId={tokenId} />
-      </div>
-    </section>
-  );
-}
-
-function ProfileView({
-  role,
-  state,
-  onChangeProfile,
-  onSaveProfile,
-  savedIdeas,
-  myIdeas,
-  followingCount,
-  likedCount,
-  commentsCount,
-  followerCount,
-  tokenId,
-}) {
-  return (
-    <section className="profile-grid">
-      <div className="profile-card profile-card--hero">
-        <div
-          className="profile-banner"
-          style={{ background: "linear-gradient(135deg, #ff4f8b, #7f53ff)" }}
-        />
-        <div className="profile-identity">
-          <div className="profile-avatar">
-            {initials(state.profile.displayName || ROLE_CONFIG[role].label)}
-          </div>
-          <div>
-            <h2>{state.profile.displayName || ROLE_CONFIG[role].label}</h2>
-            <p>{ROLE_CONFIG[role].tagline}</p>
-          </div>
-        </div>
-        <div className="stats-row">
-          <div>
-            <strong>{followerCount}</strong>
-            <span>Followers</span>
-          </div>
-          <div>
-            <strong>{followingCount}</strong>
-            <span>Following</span>
-          </div>
-          <div>
-            <strong>{savedIdeas.length}</strong>
-            <span>Saved</span>
-          </div>
-          <div>
-            <strong>{likedCount}</strong>
-            <span>Likes</span>
-          </div>
-          <div>
-            <strong>{commentsCount}</strong>
-            <span>Comments</span>
-          </div>
-        </div>
-        <div className="profile-token">
-          Account id: {tokenId || "not available"}
-        </div>
-      </div>
-
-      <div className="profile-card">
-        <h3>Profile settings</h3>
-        <div className="profile-form">
-          <label>
-            Display name
-            <input
-              value={state.profile.displayName}
-              onChange={(event) =>
-                onChangeProfile("displayName", event.target.value)
-              }
-              placeholder="Your name"
-            />
-          </label>
-          <label>
-            Email
-            <input
-              value={state.profile.email}
-              onChange={(event) => onChangeProfile("email", event.target.value)}
-              placeholder="you@example.com"
-            />
-          </label>
-          <label>
-            Education
-            <input
-              value={state.profile.education}
-              onChange={(event) =>
-                onChangeProfile("education", event.target.value)
-              }
-              placeholder="B.Tech in CSE"
-            />
-          </label>
-          <label>
-            Skills
-            <input
-              value={state.profile.skills}
-              onChange={(event) =>
-                onChangeProfile("skills", event.target.value)
-              }
-              placeholder="React, Node, Figma"
-            />
-          </label>
-          <label>
-            Experience
-            <input
-              value={state.profile.experience}
-              onChange={(event) =>
-                onChangeProfile("experience", event.target.value)
-              }
-              placeholder="2 years, 3 startups, etc."
-            />
-          </label>
-          <label>
-            Bio
-            <textarea
-              value={state.profile.bio}
-              onChange={(event) => onChangeProfile("bio", event.target.value)}
-              placeholder="Short intro about you"
-            />
-          </label>
-          <button
-            type="button"
-            className="dashboard-primary"
-            onClick={onSaveProfile}
-          >
-            Save profile
-          </button>
-        </div>
-      </div>
-
-      <div className="profile-card">
-        <h3>{role === "Innovator" ? "My posts" : "Saved ideas"}</h3>
-        <div className="saved-list">
-          {(role === "Innovator" ? myIdeas : savedIdeas).length ? (
-            (role === "Innovator" ? myIdeas : savedIdeas).map((idea) => (
-              <article className="saved-item" key={idea._id}>
-                <strong>{idea.title}</strong>
-                <p>{idea.problem_statment}</p>
-              </article>
-            ))
-          ) : (
-            <p className="empty-state">No items yet.</p>
-          )}
-        </div>
-      </div>
-    </section>
-  );
-}
-
-function OtherUserProfile({
-  user,
-  isFollowing,
-  onToggleFollow,
-  onMessage,
-  onClose,
-  tokenId,
-}) {
-  return (
-    <section className="panel">
-      <div
-        style={{
-          padding: "1rem",
-          borderBottom: "1px solid rgba(0,209,178,0.2)",
-        }}
-      >
-        <button
-          onClick={onClose}
-          style={{
-            background: "none",
-            border: "none",
-            color: "#00d1b2",
-            cursor: "pointer",
-            fontSize: "1rem",
-          }}
-        >
-          ← Back to search
-        </button>
-      </div>
-
-      <div
-        className="profile-banner"
-        style={{
-          background:
-            "linear-gradient(135deg, #1e2a78 0%, #8a2be2 50%, #00aaff 100%)",
-          height: "200px",
-          marginBottom: "-50px",
-        }}
-      ></div>
-
-      <div className="profile-card">
-        <div
-          style={{
-            display: "flex",
-            gap: "1rem",
-            alignItems: "flex-start",
-            marginTop: "2rem",
-          }}
-        >
-          <div
-            className="profile-avatar"
-            style={{
-              fontSize: "2rem",
-              width: "100px",
-              height: "100px",
-              borderRadius: "50%",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              background: "linear-gradient(135deg, #00d1b2 0%, #00aaff 100%)",
-              color: "white",
-              fontWeight: "bold",
-            }}
-          >
-            {initials(`${user.firstname || ""} ${user.lastname || ""}`)}
-          </div>
-          <div style={{ flex: 1 }}>
-            <h2>
-              {`${user.firstname || ""} ${user.lastname || ""}`.trim() ||
-                "Unknown user"}
-            </h2>
-            <p style={{ color: "#d4dce9", marginBottom: "1rem" }}>
-              {getRoleFromUser(user)}
-            </p>
-            <p style={{ color: "#9ca7d4", marginBottom: "1.5rem" }}>
-              {user.skill_stack || user.education || "Platform member"}
-            </p>
-
-            <div style={{ display: "flex", gap: "0.5rem" }}>
-              <button
-                onClick={onToggleFollow}
-                style={{
-                  padding: "0.75rem 1.5rem",
-                  background: isFollowing
-                    ? "transparent"
-                    : "linear-gradient(135deg, #00d1b2 0%, #00aaff 100%)",
-                  color: isFollowing ? "#00d1b2" : "white",
-                  border: isFollowing ? "2px solid #00d1b2" : "none",
-                  borderRadius: "8px",
-                  cursor: "pointer",
-                  fontWeight: "600",
-                  transition: "all 0.3s",
-                }}
-              >
-                {isFollowing ? "✓ Following" : "Follow"}
-              </button>
-
-              <button
-                onClick={onMessage}
-                style={{
-                  padding: "0.75rem 1.5rem",
-                  background: "rgba(0,209,178,0.1)",
-                  color: "#00d1b2",
-                  border: "1px solid #00d1b2",
-                  borderRadius: "8px",
-                  cursor: "pointer",
-                  fontWeight: "600",
-                  transition: "all 0.3s",
-                }}
-              >
-                Message
-              </button>
+    <div className="feed-list" aria-hidden="true">
+      {[1, 2].map((key) => (
+        <div className="idea-card idea-card--skeleton" key={key}>
+          <div className="skeleton-row">
+            <span className="skeleton-circle" />
+            <div className="skeleton-lines">
+              <span className="skeleton-line skeleton-line--short" />
+              <span className="skeleton-line skeleton-line--mid" />
             </div>
           </div>
+          <div className="skeleton-box" />
         </div>
-
-        <div
-          style={{
-            marginTop: "2rem",
-            paddingTop: "2rem",
-            borderTop: "1px solid rgba(0,209,178,0.1)",
-          }}
-        >
-          <h3 style={{ marginBottom: "1rem" }}>About</h3>
-          <p style={{ color: "#d4dce9" }}>
-            {user.bio || "This user hasn't added a bio yet."}
-          </p>
-        </div>
-      </div>
-    </section>
-  );
-}
-
-function PeopleResults({ people, onSelectUser }) {
-  if (!people.length) {
-    return (
-      <p className="empty-state">
-        No user results yet. Try searching by name or email.
-      </p>
-    );
-  }
-
-  return (
-    <div className="dashboard-list">
-      {people.map((person) => (
-        <article
-          className="dashboard-item dashboard-item--clickable"
-          key={person._id}
-          onClick={() => onSelectUser(person)}
-        >
-          <h4>
-            {`${person.firstname || ""} ${person.lastname || ""}`.trim() ||
-              "Unknown user"}
-          </h4>
-          <div className="dashboard-item-meta">
-            {person.email} · {getRoleFromUser(person)}
-          </div>
-          <p>{person.skill_stack || person.education || "Platform member"}</p>
-        </article>
       ))}
     </div>
   );
@@ -882,414 +82,667 @@ function PeopleResults({ people, onSelectUser }) {
 export default function SocialDashboard({ role }) {
   const navigate = useNavigate();
   const config = ROLE_CONFIG[role];
+
+  const [theme, setTheme] = useState(
+    () => localStorage.getItem("ost-theme") || "light",
+  );
+  const [tokenId, setTokenId] = useState("");
   const [ideas, setIdeas] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState("");
+  const [errorBanner, setErrorBanner] = useState("");
+  const [toast, setToast] = useState(null);
+
   const [tab, setTab] = useState("home");
   const [search, setSearch] = useState("");
   const [peopleResults, setPeopleResults] = useState([]);
   const [searchLoading, setSearchLoading] = useState(false);
-  const [searchCategory, setSearchCategory] = useState("ideas");
-  const [searchError, setSearchError] = useState("");
-  const [state, setState] = useState(() => loadState(role));
-  const [composer, setComposer] = useState(() => ({ ...INITIAL_COMPOSER }));
-  const [composerError, setComposerError] = useState("");
-  const [composerSubmitting, setComposerSubmitting] = useState(false);
+
+  const [profile, setProfile] = useState({
+    firstname: "",
+    lastname: "",
+    email: "",
+    education: "",
+    skills: "",
+    skill_stack: "",
+    experience: "",
+    bio: "",
+    avatar: "",
+  });
+  const [savingProfile, setSavingProfile] = useState(false);
+
+  const [followingIds, setFollowingIds] = useState([]);
+  const [likedIds, setLikedIds] = useState([]);
+  const [savedIds, setSavedIds] = useState([]);
+  const [appliedIds, setAppliedIds] = useState([]);
+  const [joinedIds, setJoinedIds] = useState([]);
+  const [commentsByIdea, setCommentsByIdea] = useState({});
+  const [commentsLoadingIds, setCommentsLoadingIds] = useState({});
+  const [openCommentId, setOpenCommentId] = useState(null);
   const [commentDrafts, setCommentDrafts] = useState({});
+
+  const [activity, setActivity] = useState([]);
+  const [joinRequests, setJoinRequests] = useState([]);
   const [remoteInbox, setRemoteInbox] = useState([]);
-  const [tokenId, setTokenId] = useState("");
-  const [editingIdea, setEditingIdea] = useState(null);
-  const [editForm, setEditForm] = useState({ ...INITIAL_COMPOSER });
-  const [editSubmitting, setEditSubmitting] = useState(false);
-  const [ideaDetails, setIdeaDetails] = useState(null);
+  const [teams, setTeams] = useState([]);
+  const [teamsLoading, setTeamsLoading] = useState(false);
+  const [teamMessagesByGroup, setTeamMessagesByGroup] = useState({});
+  const [unreadMessages, setUnreadMessages] = useState(0);
   const [stats, setStats] = useState({
     followers: 0,
     following: 0,
     likes: 0,
     comments: 0,
   });
-  const [viewingUserId, setViewingUserId] = useState(null);
-  const [viewingUserData, setViewingUserData] = useState(null);
+
+  const [joinTargetIdea, setJoinTargetIdea] = useState(null);
+  const [joinSubmitting, setJoinSubmitting] = useState(false);
+  const [createGroupPrompt, setCreateGroupPrompt] = useState(null);
+  const [creatingGroup, setCreatingGroup] = useState(false);
+
+  const [composerExpanded, setComposerExpanded] = useState(false);
+  const [composer, setComposer] = useState({ ...INITIAL_COMPOSER });
+  const [composerError, setComposerError] = useState("");
+  const [composerSubmitting, setComposerSubmitting] = useState(false);
+
+  const [editingIdea, setEditingIdea] = useState(null);
+  const [editForm, setEditForm] = useState({ ...INITIAL_COMPOSER });
+  const [editSubmitting, setEditSubmitting] = useState(false);
+
+  const [detailIdea, setDetailIdea] = useState(null);
+  const [commentModalIdea, setCommentModalIdea] = useState(null);
+  const [viewingUser, setViewingUser] = useState(null);
+  const [chatPeer, setChatPeer] = useState(null);
 
   useEffect(() => {
-    const token = localStorage.getItem("authtoken");
+    localStorage.setItem("ost-theme", theme);
+    document.documentElement.setAttribute("data-theme", theme);
+    return () => {
+      document.documentElement.removeAttribute("data-theme");
+    };
+  }, [theme]);
+
+  const showToast = useCallback((message, tone = "success") => {
+    setToast({ id: Date.now(), message, tone });
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return undefined;
+    const timer = window.setTimeout(() => setToast(null), 3200);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
+  const handleApiError = useCallback(
+    (err, fallback) => {
+      if (err?.status === 401 || err?.status === 403) {
+        clearAuthSession();
+        navigate(config.signinPath);
+        return;
+      }
+      setErrorBanner(err?.message || fallback);
+    },
+    [config.signinPath, navigate],
+  );
+
+  const refreshStats = useCallback((userId) => {
+    if (!userId) return;
+    getStats(userId)
+      .then(setStats)
+      .catch(() => {});
+  }, []);
+
+  const refreshTeams = useCallback(async () => {
+    try {
+      setTeamsLoading(true);
+      const res = await getTeams();
+      setTeams(res?.teams || []);
+    } catch {
+      // ignore team fetch errors during initial boot
+    } finally {
+      setTeamsLoading(false);
+    }
+  }, []);
+
+  const refreshJoinRequests = useCallback(async () => {
+    if (role !== "inovator") return;
+    try {
+      const joins = await apiFetch("/inovator/join_requests");
+      setJoinRequests(joins?.requests || []);
+    } catch {
+      // ignore
+    }
+  }, [role]);
+
+  useEffect(() => {
+    const token = getAuthToken();
+    const storedRole = getAuthRole();
     const payload = decodeJwtPayload(token);
-    setTokenId(payload?.id || "");
-    if (!token) {
+
+    if (!token || !payload?.id || (storedRole && storedRole !== role)) {
+      clearAuthSession();
       navigate(config.signinPath);
       return;
     }
 
+    setTokenId(payload.id);
+
     let mounted = true;
-    const load = async () => {
+    const loadDashboard = async () => {
       try {
-        setLoadError("");
-        const feed = await apiFetch(config.feedEndpoint);
-        if (mounted) {
-          setIdeas(sortIdeas(feed.results || []));
+        setErrorBanner("");
+        const [feedRes, profileRes, socialRes, convosRes, teamsRes] =
+          await Promise.all([
+            apiFetch(config.feedEndpoint),
+            getMyProfile(role).catch(() => null),
+            getSocialState().catch(() => null),
+            getConversations().catch(() => null),
+            getTeams().catch(() => null),
+          ]);
+
+        if (!mounted) return;
+
+        const initialLikedSet = new Set(socialRes?.likedIds || []);
+        setIdeas(
+          sortIdeas(feedRes.results || []).map((item) => ({
+            ...item,
+            initiallyLiked: initialLikedSet.has(ideaIdOf(item)),
+          })),
+        );
+
+        if (profileRes?.user) {
+          setProfile((prev) => ({ ...prev, ...profileRes.user }));
+        }
+        if (socialRes) {
+          setFollowingIds(socialRes.followingIds || []);
+          setLikedIds(socialRes.likedIds || []);
+          setSavedIds(socialRes.savedIds || []);
+          setJoinedIds(socialRes.joinedIds || []);
+        }
+        if (convosRes) {
+          setUnreadMessages(convosRes.totalUnread || 0);
+        }
+        if (teamsRes?.teams) {
+          setTeams(teamsRes.teams);
         }
 
-        const inbox = [];
         if (role === "inovator") {
           const [apps, joins] = await Promise.all([
             apiFetch("/inovator/mvp_applications"),
             apiFetch("/inovator/join_requests"),
           ]);
+          if (!mounted) return;
+          const inboxItems = [];
           (apps.result || []).forEach((item) =>
-            inbox.push({
+            inboxItems.push({
               id: `app-${item._id}`,
-              icon: "✦",
+              icon: "A",
               title: `MVP application from ${item.name}`,
-              body: `${item.email} applied for ${item.role}.`,
-              at: item.createdAt || new Date().toISOString(),
+              body: `Applied for ${item.role || "Collaborator"}`,
+              at: item.createdAt,
             }),
           );
-          (joins.requests || []).forEach((item) =>
-            inbox.push({
-              id: `join-${item._id}`,
-              icon: "✉",
-              title: `Join request from ${item.name}`,
-              body: `${item.email} wants to join as ${item.role}.`,
-              at: item.createdAt || new Date().toISOString(),
-            }),
-          );
+          setRemoteInbox(inboxItems);
+          setJoinRequests(joins?.requests || []);
         }
 
-        if (mounted) {
-          setRemoteInbox(inbox);
-        }
+        refreshStats(payload.id);
       } catch (err) {
-        if (mounted)
-          setLoadError(err.message || "Failed to load dashboard data");
+        if (mounted) handleApiError(err, "Failed to load dashboard data");
       } finally {
         if (mounted) setLoading(false);
       }
     };
 
-    load();
+    loadDashboard();
     return () => {
       mounted = false;
     };
-  }, [config.feedEndpoint, config.signinPath, navigate, role]);
+  }, [
+    config.feedEndpoint,
+    config.signinPath,
+    handleApiError,
+    navigate,
+    refreshStats,
+    role,
+  ]);
 
+  // Listen for incoming DMs, join requests, and team group updates
   useEffect(() => {
-    localStorage.setItem(stateKey(role), JSON.stringify(state));
-  }, [role, state]);
+    if (!tokenId) return undefined;
+    const token = getAuthToken();
+    const socket = io(BASE_URL, {
+      transports: ["websocket"],
+      autoConnect: true,
+      auth: token ? { token } : undefined,
+    });
 
-  useEffect(() => {
-    if (tokenId && role === "inovator") {
-      getStats(tokenId)
-        .then(setStats)
-        .catch((err) => console.error("Could not fetch stats:", err.message));
-    }
-  }, [tokenId, role]);
+    socket.on("connect", () => {
+      socket.emit("join", tokenId);
+    });
+
+    socket.on("private_message", (payload) => {
+      if (tab !== "messages" && String(payload?.from) !== String(tokenId)) {
+        setUnreadMessages((count) => count + 1);
+      }
+    });
+
+    socket.on("join_request_received", ({ request } = {}) => {
+      if (request) {
+        setJoinRequests((curr) => [request, ...curr.filter((r) => String(r._id) !== String(request._id))]);
+        showToast(`New join request from ${request.name}`);
+      }
+    });
+
+    socket.on("team_updated", () => {
+      refreshTeams();
+      refreshJoinRequests();
+    });
+
+    socket.on("team_message", (msg) => {
+      const gid = String(msg?.groupId || "");
+      if (!gid) return;
+      setTeamMessagesByGroup((curr) => {
+        const list = curr[gid] || [];
+        if (list.some((m) => String(m._id) === String(msg._id))) return curr;
+        return { ...curr, [gid]: [...list, msg] };
+      });
+      setTeams((curr) =>
+        curr.map((t) =>
+          String(t._id) === gid
+            ? {
+                ...t,
+                lastMessage: msg.message,
+                lastSenderName: msg.senderName,
+                lastAt: msg.createdAt,
+              }
+            : t,
+        ),
+      );
+    });
+
+    return () => {
+      socket.disconnect();
+    };
+  }, [tokenId, tab, refreshTeams, refreshJoinRequests, showToast]);
 
   useEffect(() => {
     let mounted = true;
-    const timeoutId = window.setTimeout(() => {
-      const runSearch = async () => {
-        const term = search.trim();
-        if (!term) {
-          setPeopleResults([]);
-          setSearchError("");
-          return;
-        }
-        try {
-          setSearchLoading(true);
-          setSearchError("");
-          const result = await apiFetch(
-            `${config.searchEndpoint}?name=${encodeURIComponent(term)}`,
-          );
-          if (mounted) {
-            setPeopleResults(result.search_results || []);
-          }
-        } catch (err) {
-          if (mounted) setSearchError(err.message || "Search failed");
-        } finally {
-          if (mounted) setSearchLoading(false);
-        }
-      };
+    const term = search.trim();
+    if (!term) {
+      setPeopleResults([]);
+      return;
+    }
 
-      runSearch();
-    }, 300);
+    const timeoutId = window.setTimeout(async () => {
+      try {
+        setSearchLoading(true);
+        const result = await apiFetch(
+          `${config.searchEndpoint}?name=${encodeURIComponent(term)}`,
+        );
+        if (mounted) {
+          setPeopleResults(result.search_results || []);
+        }
+      } catch {
+        if (mounted) setPeopleResults([]);
+      } finally {
+        if (mounted) setSearchLoading(false);
+      }
+    }, 250);
+
     return () => {
       mounted = false;
       window.clearTimeout(timeoutId);
     };
   }, [search, config.searchEndpoint]);
 
+  const navigateTab = (nextTab) => {
+    setTab(nextTab);
+    setViewingUser(null);
+    setErrorBanner("");
+    if (nextTab !== "messages") {
+      getConversations()
+        .then((res) => setUnreadMessages(res?.totalUnread || 0))
+        .catch(() => {});
+    }
+  };
+
+  const loadIdeaComments = useCallback(async (ideaId) => {
+    setCommentsLoadingIds((curr) => ({ ...curr, [ideaId]: true }));
+    try {
+      const res = await getComments(ideaId);
+      setCommentsByIdea((curr) => ({
+        ...curr,
+        [ideaId]: res.comments || [],
+      }));
+    } catch {
+      // keep existing comments
+    } finally {
+      setCommentsLoadingIds((curr) => ({ ...curr, [ideaId]: false }));
+    }
+  }, []);
+
   const filteredIdeas = useMemo(() => {
     const query = search.trim().toLowerCase();
     if (!query) return ideas;
     return ideas.filter((idea) => {
       const haystack =
-        `${idea.title} ${idea.idea} ${idea.problem_statment} ${idea.description}`.toLowerCase();
+        `${idea.title} ${idea.idea} ${idea.problem_statment} ${idea.description} ${idea.authorName || ""}`.toLowerCase();
       return haystack.includes(query);
     });
   }, [ideas, search]);
+
+  const visiblePeopleResults = useMemo(
+    () =>
+      peopleResults.filter(
+        (person) => String(person._id) !== String(tokenId),
+      ),
+    [peopleResults, tokenId],
+  );
 
   const myIdeas = useMemo(
     () => ideas.filter((idea) => String(idea.inovatorId) === String(tokenId)),
     [ideas, tokenId],
   );
+
   const savedIdeas = useMemo(
-    () =>
-      filteredIdeas.filter((idea) => state.savedIds.includes(ideaIdOf(idea))),
-    [filteredIdeas, state.savedIds],
+    () => ideas.filter((idea) => savedIds.includes(ideaIdOf(idea))),
+    [ideas, savedIds],
   );
+
   const homeIdeas = useMemo(() => {
-    const following = filteredIdeas.filter((idea) =>
-      state.followingIds.includes(authorIdOf(idea)),
-    );
-    return following.length ? following : filteredIdeas;
-  }, [filteredIdeas, state.followingIds]);
-  const commentsCount = Object.values(state.commentsByIdea).reduce(
-    (total, list) => total + list.length,
-    0,
-  );
-  const activeIdeas =
-    tab === "home" ? homeIdeas : tab === "explore" ? filteredIdeas : [];
-  const suggestionIdeas = useMemo(() => {
-    const map = new Map();
-    filteredIdeas.forEach((idea) => {
-      const key = authorIdOf(idea);
-      if (!map.has(key)) map.set(key, idea);
-    });
-    return Array.from(map.values());
-  }, [filteredIdeas]);
-
-  const persistInbox = (entry) => {
-    setState((current) => ({
-      ...current,
-      inbox: [entry, ...current.inbox].slice(0, 30),
-    }));
-  };
-
-  const ensureProfile = () => {
-    const profile = state.profile;
-    if (!profile.displayName || !profile.email || !profile.education) {
-      throw new Error(
-        "Complete your display name, email, and education in Profile first.",
+    if (role === "inovator") {
+      return ideas.filter(
+        (idea) =>
+          String(authorIdOf(idea)) === String(tokenId) ||
+          followingIds.includes(authorIdOf(idea)),
       );
     }
-  };
+    return ideas.filter((idea) => followingIds.includes(authorIdOf(idea)));
+  }, [ideas, followingIds, role, tokenId]);
 
-  const handleToggleFollow = async (idea) => {
-    const id = authorIdOf(idea);
-    const exists = state.followingIds.includes(id);
+  const displayName = fullNameOf(profile, `${config.label} User`);
+
+  const handleToggleFollow = async (ideaOrTarget) => {
+    const targetId =
+      typeof ideaOrTarget === "string"
+        ? ideaOrTarget
+        : authorIdOf(ideaOrTarget);
+    if (!targetId || String(targetId) === String(tokenId)) return;
+
+    const exists = followingIds.includes(targetId);
     try {
       if (exists) {
-        await unfollow(id);
+        await unfollow(targetId);
       } else {
-        await toggleFollow(id);
+        await toggleFollow(targetId);
       }
-      setState((current) => ({
-        ...current,
-        followingIds: exists
-          ? current.followingIds.filter((item) => item !== id)
-          : [id, ...current.followingIds],
-        inbox: [
-          persistEvent(
-            "follow",
-            { ...idea, authorLabel: authorLabel(idea), icon: "◔" },
-            exists
-              ? `Unfollowed ${authorLabel(idea)}`
-              : `Now following ${authorLabel(idea)}`,
-          ),
-          ...current.inbox,
-        ].slice(0, 30),
-      }));
+      setFollowingIds((curr) =>
+        exists ? curr.filter((id) => id !== targetId) : [targetId, ...curr],
+      );
+      refreshStats(tokenId);
+      showToast(exists ? "Unfollowed creator" : "Following creator");
     } catch (err) {
-      setLoadError(err.message || "Could not follow/unfollow");
+      handleApiError(err, "Could not update follow status");
     }
   };
 
   const handleToggleLike = async (idea) => {
     const id = ideaIdOf(idea);
-    const exists = state.likedIds.includes(id);
+    const exists = likedIds.includes(id);
     try {
       if (exists) {
         await unlike(id);
       } else {
         await toggleLike(id);
       }
-      setState((current) => ({
-        ...current,
-        likedIds: exists
-          ? current.likedIds.filter((item) => item !== id)
-          : [id, ...current.likedIds],
-        inbox: [
-          persistEvent(
-            "like",
-            {
-              ...idea,
-              authorLabel: authorLabel(idea),
-              icon: exists ? "♡" : "♥",
-            },
-            exists
-              ? `Removed your like from ${idea.title}`
-              : `You liked ${idea.title}`,
-          ),
-          ...current.inbox,
-        ].slice(0, 30),
-      }));
+      setLikedIds((curr) =>
+        exists ? curr.filter((item) => item !== id) : [id, ...curr],
+      );
+      refreshStats(tokenId);
     } catch (err) {
-      setLoadError(err.message || "Could not like/unlike");
+      handleApiError(err, "Could not update like");
     }
   };
 
   const handleToggleSave = async (idea) => {
     const id = ideaIdOf(idea);
-    const exists = state.savedIds.includes(id);
+    const exists = savedIds.includes(id);
     try {
-      await toggleSave(id);
-      setState((current) => ({
-        ...current,
-        savedIds: exists
-          ? current.savedIds.filter((item) => item !== id)
-          : [id, ...current.savedIds],
-        inbox: [
-          persistEvent(
-            "save",
-            {
-              ...idea,
-              authorLabel: authorLabel(idea),
-              icon: exists ? "↙" : "↗",
-            },
-            exists
-              ? `Removed ${idea.title} from saved ideas`
-              : `Saved ${idea.title} for later`,
-          ),
-          ...current.inbox,
-        ].slice(0, 30),
-      }));
+      const res = await toggleSave(id);
+      const isNowSaved =
+        typeof res?.saved === "boolean" ? res.saved : !exists;
+      setSavedIds((curr) =>
+        isNowSaved
+          ? [id, ...curr.filter((item) => item !== id)]
+          : curr.filter((item) => item !== id),
+      );
+      showToast(isNowSaved ? "Idea saved" : "Removed from saved");
     } catch (err) {
-      setLoadError(err.message || "Could not save/unsave");
+      handleApiError(err, "Could not update saved state");
     }
   };
 
   const handleToggleComment = (ideaId) => {
-    setState((current) => ({
-      ...current,
-      activeIdeaId: current.activeIdeaId === ideaId ? null : ideaId,
-    }));
+    const next = openCommentId === ideaId ? null : ideaId;
+    setOpenCommentId(next);
+    if (next && !commentsByIdea[next]) {
+      loadIdeaComments(next);
+    }
+  };
+
+  const handleOpenCommentsModal = (idea) => {
+    setCommentModalIdea(idea);
+    const id = ideaIdOf(idea);
+    if (id) loadIdeaComments(id);
   };
 
   const handleCommentChange = (ideaId, value) => {
-    setCommentDrafts((current) => ({
-      ...current,
-      [ideaId]: value,
-    }));
+    setCommentDrafts((curr) => ({ ...curr, [ideaId]: value }));
   };
 
   const handleCommentSubmit = async (idea) => {
     const id = ideaIdOf(idea);
     const text = String(commentDrafts[id] || "").trim();
     if (!text) return;
-
     try {
-      await addComment(id, text);
-      setState((current) => ({
-        ...current,
-        commentsByIdea: {
-          ...current.commentsByIdea,
-          [id]: [
-            {
-              id: `${id}-${Date.now()}`,
-              author: state.profile.displayName || ROLE_CONFIG[role].label,
-              text,
-              at: new Date().toISOString(),
-            },
-            ...(current.commentsByIdea[id] || []),
-          ],
-        },
-        inbox: [
-          persistEvent(
-            "comment",
-            { ...idea, authorLabel: authorLabel(idea), icon: "✎" },
-            `Commented on ${idea.title}: ${text}`,
-          ),
-          ...current.inbox,
-        ].slice(0, 30),
+      const res = await addComment(id, text);
+      const created = res.comment || {
+        id: `${id}-${Date.now()}`,
+        text,
+        createdAt: new Date().toISOString(),
+      };
+      setCommentsByIdea((curr) => ({
+        ...curr,
+        [id]: [{ ...created, author: displayName }, ...(curr[id] || [])],
       }));
-      setCommentDrafts((current) => ({
-        ...current,
-        [id]: "",
-      }));
+      setCommentDrafts((curr) => ({ ...curr, [id]: "" }));
+      refreshStats(tokenId);
+      showToast("Comment posted");
     } catch (err) {
-      setLoadError(err.message || "Could not add comment");
+      handleApiError(err, "Could not add comment");
     }
   };
 
-  const openIdea = (idea) => {
-    setIdeaDetails(idea);
-    setTab("explore");
+  const handleOpenIdea = (idea) => {
+    setDetailIdea(idea);
   };
 
   const handleApply = async (idea) => {
+    const id = ideaIdOf(idea);
+    if (appliedIds.includes(id)) return;
     try {
-      if (role !== "freelancer")
-        throw new Error("Apply is available for freelancers only.");
-      ensureProfile();
       await apiFetch(config.applyEndpoint, {
         method: "POST",
         body: JSON.stringify({
-          name: state.profile.displayName,
-          email: state.profile.email,
-          education: state.profile.education,
-          role: ROLE_CONFIG[role].label,
-          skill_stack: state.profile.skills
-            ? state.profile.skills
-                .split(",")
-                .map((item) => item.trim())
-                .filter(Boolean)
-            : [],
+          name: displayName,
+          email: profile.email || `${role}@ost.app`,
+          education: profile.education || "",
+          role: config.label,
+          skill_stack: (profile.skill_stack || profile.skills || "")
+            .split(",")
+            .map((item) => item.trim())
+            .filter(Boolean),
           about_you:
-            state.profile.bio ||
-            state.profile.experience ||
-            "Interested in this idea.",
+            profile.bio || profile.experience || "Interested in collaborating.",
+          idea_id: id,
           idea_title: idea.title,
         }),
       });
-      persistInbox(
-        persistEvent("apply", idea, `Application sent for ${idea.title}`),
-      );
+      setAppliedIds((curr) => [...curr, id]);
+      setActivity((curr) => [
+        createActivity("apply", `Applied to ${idea.title}`, "MVP application sent", "A"),
+        ...curr,
+      ]);
+      showToast(`Applied to ${idea.title}`);
     } catch (err) {
-      setLoadError(err.message || "Could not submit application");
+      handleApiError(err, "Could not submit application");
     }
   };
 
-  const handleJoin = async (idea) => {
+  const handleJoin = (idea) => {
+    const id = ideaIdOf(idea);
+    if (joinedIds.includes(id)) return;
+    setJoinTargetIdea(idea);
+  };
+
+  const handleSubmitJoin = async (idea, formValues) => {
+    const id = ideaIdOf(idea);
     try {
-      ensureProfile();
+      setJoinSubmitting(true);
       await apiFetch(config.joinEndpoint, {
         method: "POST",
         body: JSON.stringify({
-          name: state.profile.displayName,
-          email: state.profile.email,
-          education: state.profile.education,
-          role: ROLE_CONFIG[role].label,
-          experience: state.profile.experience || "Open to opportunities",
-          about_you: state.profile.bio || "I’d love to join this team.",
-          why_do_want_to_join: `I want to contribute to ${idea.title}.`,
-          what_can_you_do:
-            state.profile.skills || "Product, design, development",
-          anything_to_say: `Let's build ${idea.title} together.`,
+          name: formValues.name.trim(),
+          email: formValues.email.trim(),
+          education: formValues.education.trim(),
+          role,
+          skill_stack: formValues.skill_stack.trim(),
+          experience: formValues.experience.trim(),
+          why_do_want_to_join: formValues.why_do_want_to_join.trim(),
+          what_can_you_do: formValues.skill_stack.trim(),
+          idea_id: id,
           idea_title: idea.title,
         }),
       });
-      persistInbox(
-        persistEvent("join", idea, `Join request sent for ${idea.title}`),
-      );
+      setJoinedIds((curr) => (curr.includes(id) ? curr : [...curr, id]));
+      setJoinTargetIdea(null);
+      setActivity((curr) => [
+        createActivity(
+          "join",
+          `Join request sent for ${idea.title}`,
+          "Awaiting founder review",
+          "J",
+        ),
+        ...curr,
+      ]);
+      showToast(`Join request sent for ${idea.title}`);
     } catch (err) {
-      setLoadError(err.message || "Could not send join request");
+      handleApiError(err, "Could not send join request");
+    } finally {
+      setJoinSubmitting(false);
+    }
+  };
+
+  const handleAcceptJoinRequest = async (reqItem) => {
+    try {
+      const res = await acceptJoinRequest(reqItem._id);
+      if (res?.needsGroupCreation) {
+        setCreateGroupPrompt(res);
+        return;
+      }
+      await Promise.all([refreshJoinRequests(), refreshTeams()]);
+      showToast(res?.message || "Join request accepted");
+    } catch (err) {
+      handleApiError(err, "Could not accept join request");
+    }
+  };
+
+  const handleConfirmCreateGroup = async (promptData, groupName) => {
+    try {
+      setCreatingGroup(true);
+      const res = await acceptJoinRequest(promptData.requestId, {
+        createGroup: true,
+        groupName,
+      });
+      setCreateGroupPrompt(null);
+      await Promise.all([refreshJoinRequests(), refreshTeams()]);
+      showToast(res?.message || `Created team "${groupName}"`);
+    } catch (err) {
+      handleApiError(err, "Could not create team group");
+    } finally {
+      setCreatingGroup(false);
+    }
+  };
+
+  const handleDeclineJoinRequest = async (reqItem) => {
+    try {
+      await declineJoinRequest(reqItem._id);
+      setJoinRequests((curr) =>
+        curr.map((item) =>
+          String(item._id) === String(reqItem._id)
+            ? { ...item, status: "declined" }
+            : item,
+        ),
+      );
+      showToast("Join request declined");
+    } catch (err) {
+      handleApiError(err, "Could not decline join request");
+    }
+  };
+
+  const handleSelectTeam = useCallback(
+    async (groupId) => {
+      if (!groupId) return;
+      try {
+        const res = await getTeamMessages(groupId);
+        setTeamMessagesByGroup((curr) => ({
+          ...curr,
+          [String(groupId)]: res?.messages || [],
+        }));
+      } catch (err) {
+        handleApiError(err, "Could not load team messages");
+      }
+    },
+    [handleApiError],
+  );
+
+  const handleSendTeamMessage = async (groupId, text) => {
+    try {
+      const res = await sendTeamMessage(groupId, text);
+      const created = res?.message;
+      if (created) {
+        const gid = String(groupId);
+        setTeamMessagesByGroup((curr) => {
+          const list = curr[gid] || [];
+          if (list.some((m) => String(m._id) === String(created._id))) {
+            return curr;
+          }
+          return { ...curr, [gid]: [...list, created] };
+        });
+        setTeams((curr) =>
+          curr.map((t) =>
+            String(t._id) === gid
+              ? {
+                  ...t,
+                  lastMessage: created.message,
+                  lastSenderName: created.senderName,
+                  lastAt: created.createdAt,
+                }
+              : t,
+          ),
+        );
+      }
+    } catch (err) {
+      handleApiError(err, "Could not send team message");
     }
   };
 
   const handleCreateIdea = async () => {
     if (role !== "inovator") return;
+    if (!composer.title.trim()) {
+      setComposerError("Please enter an idea title.");
+      return;
+    }
     try {
-      ensureProfile();
       setComposerSubmitting(true);
       setComposerError("");
       await apiFetch(config.createEndpoint, {
@@ -1300,16 +753,16 @@ export default function SocialDashboard({ role }) {
           do_you_have_team: composer.do_you_have_team === "yes",
         }),
       });
+      const createdTitle = composer.title.trim();
       setComposer({ ...INITIAL_COMPOSER });
+      setComposerExpanded(false);
       const feed = await apiFetch(config.feedEndpoint);
       setIdeas(sortIdeas(feed.results || []));
-      persistInbox(
-        persistEvent(
-          "idea",
-          { title: composer.title, icon: "◎" },
-          `Posted ${composer.title}`,
-        ),
-      );
+      setActivity((curr) => [
+        createActivity("idea", `Published ${createdTitle}`, "Live on Explore", "I"),
+        ...curr,
+      ]);
+      showToast("Idea published!");
     } catch (err) {
       setComposerError(err.message || "Could not post idea");
     } finally {
@@ -1324,16 +777,19 @@ export default function SocialDashboard({ role }) {
       idea: idea.idea || "",
       problem_statment: idea.problem_statment || "",
       description: idea.description || "",
+      vedio: idea.video || idea.vedio || "",
       do_you_have_mvp: idea.do_you_have_mvp ? "yes" : "no",
       do_you_have_team: idea.do_you_have_team ? "yes" : "no",
     });
-    setTab("home");
+    setComposerError("");
+    navigateTab("home");
   };
 
   const handleSaveEdit = async () => {
     if (!editingIdea) return;
     try {
       setEditSubmitting(true);
+      setComposerError("");
       await apiFetch(config.updateEndpoint, {
         method: "PUT",
         body: JSON.stringify({
@@ -1346,6 +802,7 @@ export default function SocialDashboard({ role }) {
       setEditingIdea(null);
       const feed = await apiFetch(config.feedEndpoint);
       setIdeas(sortIdeas(feed.results || []));
+      showToast("Idea updated");
     } catch (err) {
       setComposerError(err.message || "Could not update idea");
     } finally {
@@ -1357,272 +814,563 @@ export default function SocialDashboard({ role }) {
     try {
       await apiFetch(config.deleteEndpoint, {
         method: "DELETE",
-        body: JSON.stringify({ title: idea.title }),
+        body: JSON.stringify({ id: idea._id, title: idea.title }),
       });
-      const feed = await apiFetch(config.feedEndpoint);
-      setIdeas(sortIdeas(feed.results || []));
+      setIdeas((curr) =>
+        curr.filter((item) => ideaIdOf(item) !== ideaIdOf(idea)),
+      );
+      if (detailIdea && ideaIdOf(detailIdea) === ideaIdOf(idea)) {
+        setDetailIdea(null);
+      }
+      if (commentModalIdea && ideaIdOf(commentModalIdea) === ideaIdOf(idea)) {
+        setCommentModalIdea(null);
+      }
       setEditingIdea(null);
+      showToast("Idea deleted");
     } catch (err) {
-      setLoadError(err.message || "Could not delete idea");
+      handleApiError(err, "Could not delete idea");
     }
   };
 
-  const handleSaveProfile = () => {
-    persistInbox(
-      persistEvent(
-        "profile",
-        { title: "Profile", icon: "◎" },
-        "Updated your profile",
-      ),
-    );
+  const handleProfileChange = async (field, value) => {
+    setProfile((curr) => ({ ...curr, [field]: value }));
+    if (field === "avatar") {
+      try {
+        const res = await updateMyProfile(role, { avatar: value });
+        if (res?.user) {
+          setProfile((curr) => ({ ...curr, ...res.user }));
+        }
+        showToast(value ? "Profile picture updated" : "Profile picture removed");
+      } catch (err) {
+        handleApiError(err, "Could not update profile picture");
+      }
+    }
   };
 
-  const updateProfile = (field, value) => {
-    setState((current) => ({
-      ...current,
-      profile: {
-        ...current.profile,
-        [field]: value,
-      },
-    }));
+  const handleSaveProfile = async () => {
+    try {
+      setSavingProfile(true);
+      const res = await updateMyProfile(role, {
+        firstname: profile.firstname,
+        lastname: profile.lastname,
+        education: profile.education,
+        ...(role === "freelancer"
+          ? { skill_stack: profile.skill_stack }
+          : { skills: profile.skills }),
+        experience: profile.experience,
+        bio: profile.bio,
+        avatar: profile.avatar || "",
+      });
+      if (res?.user) {
+        setProfile((curr) => ({ ...curr, ...res.user }));
+      }
+      setErrorBanner("");
+      showToast("Profile saved");
+    } catch (err) {
+      handleApiError(err, "Could not save profile");
+    } finally {
+      setSavingProfile(false);
+    }
   };
 
   const handleLogout = () => {
-    localStorage.removeItem("authtoken");
+    clearAuthSession();
     navigate("/selection");
   };
 
-  const renderFeed = (feedIdeas) => (
-    <section className="feed-column">
-      <div className="section-heading">
-        <div>
-          <p className="eyebrow">
-            {tab === "home" ? "Following" : "Discovery"}
-          </p>
-          <h2>
-            {tab === "home"
-              ? "Ideas from innovators you follow"
-              : "All ideas across the platform"}
-          </h2>
-          <p>
-            {tab === "home"
-              ? "Home shows posts from your followed innovators first."
-              : "Explore surfaces every idea in the ecosystem."}
-          </p>
-        </div>
-        <span className="pill-badge">{feedIdeas.length} posts</span>
-      </div>
-
-      {editingIdea &&
-        role === "inovator" &&
-        String(editingIdea.inovatorId) === String(tokenId) && (
-          <ComposerCard
-            value={editForm}
-            mode="edit"
-            onChange={(event) =>
-              setEditForm((current) => ({
-                ...current,
-                [event.target.name]: event.target.value,
-              }))
-            }
-            onSubmit={handleSaveEdit}
-            submitting={editSubmitting}
-            error={composerError}
-          />
-        )}
-
-      <div className="feed-list">
-        {loading ? (
-          <div className="feed-placeholder">Loading ideas...</div>
-        ) : feedIdeas.length ? (
-          feedIdeas.map((idea) => (
-            <IdeaCard
-              key={idea._id}
-              role={role}
-              idea={idea}
-              state={state}
-              commentDraft={commentDrafts[ideaIdOf(idea)] || ""}
-              commentOpen={state.activeIdeaId === ideaIdOf(idea)}
-              canApply={role === "freelancer"}
-              onToggleFollow={handleToggleFollow}
-              onToggleLike={handleToggleLike}
-              onToggleSave={handleToggleSave}
-              onToggleComment={handleToggleComment}
-              onCommentChange={handleCommentChange}
-              onCommentSubmit={handleCommentSubmit}
-              onApply={handleApply}
-              onJoin={handleJoin}
-              onOpenIdea={openIdea}
-              onEdit={handleEditIdea}
-              onDelete={handleDeleteIdea}
-              isOwnIdea={String(idea.inovatorId) === String(tokenId)}
-            />
-          ))
-        ) : (
-          <div className="feed-placeholder">
-            No ideas yet. Follow innovators to fill your home feed.
-          </div>
-        )}
-      </div>
-    </section>
-  );
+  const pendingJoinCount = joinRequests.filter(
+    (item) => (item.status || "pending") === "pending",
+  ).length;
 
   return (
-    <div className="social-dashboard">
-      <Navbar
-        profileName={state.profile.displayName || `${ROLE_CONFIG[role].label} User`}
-        roleLabel={ROLE_CONFIG[role].label}
+    <div className="social-dashboard" data-theme={theme}>
+      <Sidebar
+        role={role}
+        profileName={displayName}
+        profileAvatar={profile.avatar}
         activeTab={tab}
-        onNavigate={setTab}
-        onLogout={handleLogout}
-        query={search}
-        onQueryChange={setSearch}
-        searchCategory={searchCategory}
-        onCategoryChange={setSearchCategory}
-        ideas={filteredIdeas}
-        users={peopleResults}
-        loading={searchLoading}
-        error={searchError}
-        onSelectUser={(person) => {
-          setViewingUserData(person);
-          setViewingUserId(person._id);
+        theme={theme}
+        inboxCount={pendingJoinCount + remoteInbox.length}
+        unreadMessages={unreadMessages}
+        onNavigate={navigateTab}
+        onCreateIdea={() => {
+          navigateTab("home");
+          setEditingIdea(null);
+          setComposerExpanded(true);
         }}
-        onSelectIdea={openIdea}
+        onToggleTheme={() =>
+          setTheme((curr) => (curr === "light" ? "dark" : "light"))
+        }
+        onLogout={handleLogout}
       />
-      <main className="social-main">
 
-        <SocialStories
-          ideas={filteredIdeas}
-          followingIds={state.followingIds}
-          onToggleFollow={handleToggleFollow}
-        />
-
-        {role === "inovator" && tab === "home" && !editingIdea && (
-          <ComposerCard
-            value={composer}
-            onChange={(event) =>
-              setComposer((current) => ({
-                ...current,
-                [event.target.name]: event.target.value,
-              }))
-            }
-            onSubmit={handleCreateIdea}
-            submitting={composerSubmitting}
-            error={composerError}
-          />
+      <main
+        className={`social-main ${tab === "explore" ? "social-main--reels" : ""} ${tab === "messages" && !viewingUser ? "social-main--messages" : ""}`}
+      >
+        {errorBanner && (
+          <div className="dashboard-error" role="alert">
+            <span>{errorBanner}</span>
+            <button
+              type="button"
+              className="error-dismiss"
+              onClick={() => setErrorBanner("")}
+              aria-label="Dismiss error"
+            >
+              ×
+            </button>
+          </div>
         )}
 
-        {loadError && <div className="dashboard-error">{loadError}</div>}
+        {viewingUser ? (
+          <OtherUserProfile
+            user={viewingUser}
+            isFollowing={followingIds.includes(String(viewingUser._id))}
+            onToggleFollow={() => handleToggleFollow(String(viewingUser._id))}
+            onMessage={(person) => {
+              setChatPeer(person);
+              setViewingUser(null);
+              setTab("messages");
+            }}
+            onClose={() => setViewingUser(null)}
+          />
+        ) : (
+          <>
+            {tab === "home" && (
+              <div className="home-layout view-enter">
+                <section className="home-feed-col">
+                  {editingIdea && role === "inovator" && (
+                    <ComposerCard
+                      value={editForm}
+                      mode="edit"
+                      expanded
+                      onChange={(event) =>
+                        setEditForm((curr) => ({
+                          ...curr,
+                          [event.target.name]: event.target.value,
+                        }))
+                      }
+                      onSubmit={handleSaveEdit}
+                      onCancel={() => {
+                        setEditingIdea(null);
+                        setComposerError("");
+                      }}
+                      submitting={editSubmitting}
+                      error={composerError}
+                    />
+                  )}
 
-        {(tab === "home" || tab === "explore") && renderFeed(activeIdeas)}
+                  {role === "inovator" && !editingIdea && (
+                    <ComposerCard
+                      value={composer}
+                      expanded={composerExpanded}
+                      onExpand={() => setComposerExpanded(true)}
+                      onCancel={() => {
+                        setComposerExpanded(false);
+                        setComposerError("");
+                      }}
+                      onChange={(event) =>
+                        setComposer((curr) => ({
+                          ...curr,
+                          [event.target.name]: event.target.value,
+                        }))
+                      }
+                      onSubmit={handleCreateIdea}
+                      submitting={composerSubmitting}
+                      error={composerError}
+                    />
+                  )}
 
-        {tab === "search" && (
-          <section className="panel-stack">
-            <div className="section-heading">
-              <div>
-                <p className="eyebrow">Search</p>
-                <h2>Search ideas and people</h2>
-                <p>
-                  Find collaborators, follow innovators, and discover ideas with
-                  one query.
-                </p>
+                  {loading ? (
+                    <FeedSkeleton />
+                  ) : homeIdeas.length ? (
+                    <div className="feed-list">
+                      {homeIdeas.map((idea, index) => {
+                        const id = ideaIdOf(idea);
+                        const authorId = authorIdOf(idea);
+                        return (
+                          <IdeaCard
+                            key={id}
+                            role={role}
+                            idea={idea}
+                            index={index}
+                            isLiked={likedIds.includes(id)}
+                            isSaved={savedIds.includes(id)}
+                            isFollowing={followingIds.includes(authorId)}
+                            hasApplied={appliedIds.includes(id)}
+                            hasJoined={joinedIds.includes(id)}
+                            comments={commentsByIdea[id] || []}
+                            commentDraft={commentDrafts[id] || ""}
+                            commentOpen={openCommentId === id}
+                            commentsLoading={Boolean(commentsLoadingIds[id])}
+                            canApply={role === "freelancer"}
+                            isOwnIdea={String(authorId) === String(tokenId)}
+                            onToggleFollow={handleToggleFollow}
+                            onToggleLike={handleToggleLike}
+                            onToggleSave={handleToggleSave}
+                            onToggleComment={handleToggleComment}
+                            onCommentChange={handleCommentChange}
+                            onCommentSubmit={handleCommentSubmit}
+                            onApply={handleApply}
+                            onJoin={handleJoin}
+                            onOpenIdea={handleOpenIdea}
+                            onEdit={handleEditIdea}
+                            onDelete={handleDeleteIdea}
+                          />
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="empty-feed-hero">
+                      <span className="empty-feed-badge" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                          <circle cx="12" cy="12" r="9" />
+                          <polygon points="15.5 8.5 13.5 13.5 8.5 15.5 10.5 10.5 15.5 8.5" />
+                        </svg>
+                      </span>
+                      <h3>Your feed is empty</h3>
+                      <p>
+                        Follow innovators in Explore to populate your personal venture feed.
+                      </p>
+                      <button
+                        type="button"
+                        className="dashboard-primary"
+                        onClick={() => navigateTab("explore")}
+                      >
+                        Explore ideas
+                      </button>
+                    </div>
+                  )}
+                </section>
+
+                <aside className="home-right-rail">
+                  <div className="mini-profile-card">
+                    <div className="mini-profile-top">
+                      <Avatar
+                        src={profile.avatar}
+                        name={displayName}
+                        className="mini-profile-avatar"
+                      />
+                      <div className="mini-profile-info">
+                        <strong>{displayName}</strong>
+                        <span>{config.label}</span>
+                      </div>
+                      <button
+                        type="button"
+                        className="mini-profile-switch"
+                        onClick={() => navigateTab("profile")}
+                      >
+                        Profile
+                      </button>
+                    </div>
+                    {profile.bio && (
+                      <p className="mini-profile-bio">{profile.bio}</p>
+                    )}
+                    <div className="mini-profile-stats">
+                      <div>
+                        <strong>{stats.following}</strong>
+                        <span>Following</span>
+                      </div>
+                      <div>
+                        <strong>{savedIds.length}</strong>
+                        <span>Saved</span>
+                      </div>
+                      <div>
+                        <strong>
+                          {role === "inovator" ? myIdeas.length : stats.followers}
+                        </strong>
+                        <span>
+                          {role === "inovator" ? "Ideas" : "Followers"}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                  <p className="rail-footnote">
+                    Organize. Simplify. Track. · © {new Date().getFullYear()} OST
+                  </p>
+                </aside>
               </div>
-              <span className="pill-badge">
-                {search.trim() ? search.trim() : "Type a name"}
-              </span>
-            </div>
-            <div className="dashboard-grid">
-              <div className="dashboard-card">
-                <h3>Idea results</h3>
-                {search.trim() ? (
-                  <div className="dashboard-list">
-                    {filteredIdeas.length ? (
-                      filteredIdeas.map((idea) => (
-                        <div className="dashboard-item" key={idea._id}>
-                          <div className="dashboard-item-header">
-                            <div>
-                              <h4>{idea.title}</h4>
-                              <div className="dashboard-item-meta">
-                                {idea.problem_statment}
+            )}
+
+            {tab === "explore" && (
+              <ExploreReels
+                ideas={ideas}
+                role={role}
+                currentUserId={tokenId}
+                followingIds={followingIds}
+                likedIds={likedIds}
+                savedIds={savedIds}
+                appliedIds={appliedIds}
+                joinedIds={joinedIds}
+                commentsByIdea={commentsByIdea}
+                loading={loading}
+                onToggleFollow={handleToggleFollow}
+                onToggleLike={handleToggleLike}
+                onToggleSave={handleToggleSave}
+                onOpenIdea={handleOpenIdea}
+                onOpenComments={handleOpenCommentsModal}
+                onApply={handleApply}
+                onJoin={handleJoin}
+                onEdit={handleEditIdea}
+                onDelete={handleDeleteIdea}
+              />
+            )}
+
+            {tab === "messages" && (
+              <Chat
+                role={role}
+                tokenId={tokenId}
+                profileName={displayName}
+                initialPeer={chatPeer}
+                onSelectProfile={(person) => setViewingUser(person)}
+                onUnreadChange={setUnreadMessages}
+              />
+            )}
+
+            {tab === "search" && (
+              <section className="panel-stack view-enter">
+                <div className="section-heading">
+                  <div>
+                    <p className="eyebrow">Search</p>
+                    <h2>Search ideas and people</h2>
+                    <p>
+                      Find collaborators, follow creators, and explore ventures.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="search-page-bar">
+                  <svg className="search-page-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <circle cx="11" cy="11" r="7" />
+                    <path d="M20 20l-3.5-3.5" />
+                  </svg>
+                  <input
+                    value={search}
+                    onChange={(event) => setSearch(event.target.value)}
+                    placeholder="Search ideas, skills, or people..."
+                    aria-label="Search ideas and people"
+                    autoFocus
+                  />
+                  {search && (
+                    <button
+                      type="button"
+                      className="search-clear"
+                      onClick={() => setSearch("")}
+                      aria-label="Clear search"
+                    >
+                      ×
+                    </button>
+                  )}
+                </div>
+
+                <div className="dashboard-grid">
+                  <div className="dashboard-card">
+                    <h3>Ideas</h3>
+                    {search.trim() ? (
+                      filteredIdeas.length ? (
+                        <div className="dashboard-list">
+                          {filteredIdeas.map((idea) => (
+                            <button
+                              type="button"
+                              className="dashboard-item dashboard-item--button"
+                              key={idea._id}
+                              onClick={() => handleOpenIdea(idea)}
+                            >
+                              <div className="dashboard-item-header">
+                                <div>
+                                  <h4>{idea.title}</h4>
+                                  <div className="dashboard-item-meta">
+                                    {idea.problem_statment}
+                                  </div>
+                                </div>
+                                <span className="dashboard-pill">
+                                  {idea.do_you_have_team
+                                    ? "Team complete"
+                                    : "Open"}
+                                </span>
                               </div>
-                            </div>
-                            <span className="dashboard-pill">
-                              {idea.do_you_have_team ? "Team complete" : "Open"}
-                            </span>
-                          </div>
-                          <p>{idea.description}</p>
+                              <p>{idea.description}</p>
+                            </button>
+                          ))}
                         </div>
-                      ))
+                      ) : (
+                        <p className="empty-state">No matching ideas.</p>
+                      )
                     ) : (
-                      <p className="empty-state">No matching ideas.</p>
+                      <p className="empty-state">
+                        Start typing above to search ideas.
+                      </p>
                     )}
                   </div>
-                ) : (
-                  <p className="empty-state">
-                    Search ideas by title or problem statement.
-                  </p>
-                )}
-              </div>
 
-              <div className="dashboard-card">
-                <h3>People results</h3>
-                {searchLoading ? (
-                  <p className="empty-state">Searching users...</p>
-                ) : (
-                  <PeopleResults
-                    people={peopleResults}
-                    onSelectUser={(person) => {
-                      setViewingUserData(person);
-                      setViewingUserId(person._id);
-                    }}
-                  />
-                )}
-              </div>
-            </div>
-          </section>
-        )}
+                  <div className="dashboard-card">
+                    <h3>People</h3>
+                    {searchLoading ? (
+                      <p className="empty-state">Searching people...</p>
+                    ) : search.trim() ? (
+                      visiblePeopleResults.length ? (
+                        <div className="dashboard-list">
+                          {visiblePeopleResults.map((person) => {
+                            const name = fullNameOf(person);
+                            return (
+                              <button
+                                type="button"
+                                className="dashboard-item dashboard-item--button"
+                                key={person._id}
+                                onClick={() => setViewingUser(person)}
+                              >
+                                <div className="dashboard-item-header">
+                                  <div className="search-person-lead">
+                                    <Avatar
+                                      src={person.avatar}
+                                      name={name}
+                                      className="story-avatar"
+                                    />
+                                    <h4>{name}</h4>
+                                  </div>
+                                  <span className="dashboard-pill">
+                                    {getRoleLabel(person)}
+                                  </span>
+                                </div>
+                                <p>
+                                  {person.skill_stack ||
+                                    person.skills ||
+                                    person.education ||
+                                    "OST member"}
+                                </p>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <p className="empty-state">No matching people.</p>
+                      )
+                    ) : (
+                      <p className="empty-state">
+                        Type a name to find founders, investors, or builders.
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </section>
+            )}
 
-        {tab === "inbox" && (
-          <InboxView
-            role={role}
-            state={state}
-            remoteInbox={remoteInbox}
-            tokenId={tokenId}
-          />
-        )}
+            {tab === "inbox" && (
+              <InboxView
+                role={role}
+                tokenId={tokenId}
+                activity={activity}
+                joinRequests={joinRequests}
+                remoteInbox={remoteInbox}
+                teams={teams}
+                teamsLoading={teamsLoading}
+                teamMessagesByGroup={teamMessagesByGroup}
+                onAcceptJoinRequest={handleAcceptJoinRequest}
+                onDeclineJoinRequest={handleDeclineJoinRequest}
+                onSelectTeam={handleSelectTeam}
+                onSendTeamMessage={handleSendTeamMessage}
+                onOpenMessages={() => navigateTab("messages")}
+              />
+            )}
 
-        {tab === "profile" && (
-          <ProfileView
-            role={role}
-            state={state}
-            onChangeProfile={updateProfile}
-            onSaveProfile={handleSaveProfile}
-            savedIdeas={savedIdeas}
-            myIdeas={myIdeas}
-            followingCount={stats.following}
-            likedCount={stats.likes}
-            commentsCount={stats.comments}
-            followerCount={stats.followers}
-            tokenId={tokenId}
-          />
-        )}
-
-        {viewingUserId && viewingUserData && (
-          <OtherUserProfile
-            user={viewingUserData}
-            isFollowing={state.followingIds.includes(viewingUserId)}
-            onToggleFollow={() =>
-              handleToggleFollow({ inovatorId: viewingUserId })
-            }
-            onMessage={() => setTab("inbox")}
-            onClose={() => {
-              setViewingUserId(null);
-              setViewingUserData(null);
-            }}
-            tokenId={tokenId}
-          />
+            {tab === "profile" && (
+              <ProfileView
+                role={role}
+                profile={profile}
+                onChangeProfile={handleProfileChange}
+                onSaveProfile={handleSaveProfile}
+                savingProfile={savingProfile}
+                savedIdeas={savedIdeas}
+                myIdeas={myIdeas}
+                followingCount={stats.following}
+                likedCount={stats.likes}
+                commentsCount={stats.comments}
+                followerCount={stats.followers}
+                onOpenIdea={handleOpenIdea}
+              />
+            )}
+          </>
         )}
       </main>
+
+      {tab !== "messages" && (
+        <button
+          type="button"
+          className="floating-messages-pill"
+          onClick={() => navigateTab("messages")}
+          aria-label="Open messages"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
+          </svg>
+          <span>Messages</span>
+          {unreadMessages > 0 && (
+            <span className="floating-pill-count">{unreadMessages}</span>
+          )}
+        </button>
+      )}
+
+      {detailIdea && (
+        <IdeaDetailModal
+          idea={detailIdea}
+          role={role}
+          currentUserId={tokenId}
+          isLiked={likedIds.includes(ideaIdOf(detailIdea))}
+          isSaved={savedIds.includes(ideaIdOf(detailIdea))}
+          isFollowing={followingIds.includes(authorIdOf(detailIdea))}
+          hasApplied={appliedIds.includes(ideaIdOf(detailIdea))}
+          hasJoined={joinedIds.includes(ideaIdOf(detailIdea))}
+          onClose={() => setDetailIdea(null)}
+          onToggleFollow={handleToggleFollow}
+          onToggleLike={handleToggleLike}
+          onToggleSave={handleToggleSave}
+          onApply={handleApply}
+          onJoin={handleJoin}
+        />
+      )}
+
+      {commentModalIdea && (
+        <CommentsModal
+          idea={commentModalIdea}
+          comments={commentsByIdea[ideaIdOf(commentModalIdea)] || []}
+          commentsLoading={Boolean(
+            commentsLoadingIds[ideaIdOf(commentModalIdea)],
+          )}
+          commentDraft={commentDrafts[ideaIdOf(commentModalIdea)] || ""}
+          onClose={() => setCommentModalIdea(null)}
+          onCommentChange={handleCommentChange}
+          onCommentSubmit={handleCommentSubmit}
+        />
+      )}
+
+      {joinTargetIdea && (
+        <JoinTeamModal
+          idea={joinTargetIdea}
+          role={role}
+          profile={profile}
+          submitting={joinSubmitting}
+          onClose={() => setJoinTargetIdea(null)}
+          onSubmit={handleSubmitJoin}
+        />
+      )}
+
+      {createGroupPrompt && (
+        <CreateTeamModal
+          promptData={createGroupPrompt}
+          submitting={creatingGroup}
+          onClose={() => setCreateGroupPrompt(null)}
+          onConfirm={handleConfirmCreateGroup}
+        />
+      )}
+
+      {toast && (
+        <div
+          key={toast.id}
+          className={`ost-toast ${toast.tone === "error" ? "ost-toast--error" : ""}`}
+          role="status"
+        >
+          {toast.message}
+        </div>
+      )}
     </div>
   );
 }

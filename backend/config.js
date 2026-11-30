@@ -7,6 +7,8 @@ const investor_secret_token = process.env.investor_secret_token;
 const freelancer_secret_token = process.env.freelancer_secret_token;
 const mongodb_url = process.env.mongodb_url;
 const port = process.env.port;
+const google_client_id =
+  process.env.GOOGLE_CLIENT_ID || process.env.VITE_GOOGLE_CLIENT_ID || "";
 
 function validateConfig() {
   const missing = [];
@@ -28,5 +30,6 @@ module.exports = {
   freelancer_secret_token,
   mongodb_url,
   port,
+  google_client_id,
   validateConfig,
 };

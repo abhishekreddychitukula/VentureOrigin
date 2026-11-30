@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
+import { BASE_URL, setAuthSession } from "../../dashboard/api";
 import "./inovator_signup.css";
 
 const InovatorSignup = ({ onLogin = () => {} }) => {
@@ -26,7 +27,7 @@ const InovatorSignup = ({ onLogin = () => {} }) => {
     setError("");
 
     try {
-      const response = await fetch("http://localhost:3000/inovator/signup", {
+      const response = await fetch(`${BASE_URL}/inovator/signup`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -36,44 +37,31 @@ const InovatorSignup = ({ onLogin = () => {} }) => {
 
       const data = await response.json();
 
-      const trySignin = async () => {
-        const signinResponse = await fetch(
-          "http://localhost:3000/inovator/signin",
-          {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-              email: formData.email,
-              password: formData.password,
-            }),
-          },
-        );
-
-        const signinData = await signinResponse.json();
-
-        if (signinResponse.ok && signinData.token) {
-          onLogin(signinData.token, "inovator");
-          localStorage.setItem("authtoken", signinData.token);
-          navigate("/inovator/dashboard");
-          return true;
-        }
-
-        return false;
-      };
-
-      if (response.ok || data.message === "User already exists") {
-        const signedIn = await trySignin();
-        if (!signedIn) {
-          setError(
-            "Account exists, but sign in failed. Please verify your password.",
-          );
-        }
-      } else {
+      if (!response.ok) {
         setError(data.message || "Sign up failed");
+        return;
       }
-    } catch (err) {
+
+      const signinResponse = await fetch(`${BASE_URL}/inovator/signin`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          email: formData.email,
+          password: formData.password,
+        }),
+      });
+
+      const signinData = await signinResponse.json();
+      if (signinResponse.ok && signinData.token) {
+        onLogin(signinData.token, "inovator");
+        setAuthSession(signinData.token, "inovator");
+        navigate("/inovator/dashboard");
+      } else {
+        setError(signinData.message || "Account created, please sign in.");
+      }
+    } catch {
       setError("Network error. Please try again.");
     } finally {
       setLoading(false);
@@ -154,7 +142,7 @@ const InovatorSignup = ({ onLogin = () => {} }) => {
         <div className="auth-footer">
           <p>
             Already have an account?{" "}
-            <Link to="/inovator_signin" className="auth-link">
+            <Link to="/inovator/signin" className="auth-link">
               Sign in here
             </Link>
           </p>

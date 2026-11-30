@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
+import { BASE_URL, setAuthSession } from "../../dashboard/api";
 import "./investor_signin.css";
 
 const InvestorSignin = ({ onLogin = () => {} }) => {
@@ -24,7 +25,7 @@ const InvestorSignin = ({ onLogin = () => {} }) => {
     setError("");
 
     try {
-      const response = await fetch("http://localhost:3000/investor/signin", {
+      const response = await fetch(`${BASE_URL}/investor/signin`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -36,12 +37,12 @@ const InvestorSignin = ({ onLogin = () => {} }) => {
 
       if (response.ok && data.token) {
         onLogin(data.token, "investor");
-        localStorage.setItem("authtoken", data.token);
+        setAuthSession(data.token, "investor");
         navigate("/investor/dashboard");
       } else {
         setError(data.message || "Sign in failed");
       }
-    } catch (err) {
+    } catch {
       setError("Network error. Please try again.");
     } finally {
       setLoading(false);
@@ -95,7 +96,7 @@ const InvestorSignin = ({ onLogin = () => {} }) => {
         <div className="auth-footer">
           <p>
             Don't have an account?{" "}
-            <Link to="/investor_signup" className="auth-link">
+            <Link to="/investor/signup" className="auth-link">
               Sign up here
             </Link>
           </p>

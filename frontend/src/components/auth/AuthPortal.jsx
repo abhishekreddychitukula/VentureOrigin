@@ -1,5 +1,11 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import {
+  BASE_URL,
+  getGoogleAuthConfig,
+  googleSignIn,
+  setAuthSession,
+} from "../dashboard/api";
 import "./auth-portal.css";
 
 const ROLES = {
@@ -48,7 +54,82 @@ export default function AuthPortal() {
   const [form, setForm] = useState(EMPTY_FORM);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [googleClientId, setGoogleClientId] = useState(
+    () => import.meta.env.VITE_GOOGLE_CLIENT_ID || "",
+  );
+  const googleBtnRef = useRef(null);
+  const roleRef = useRef(role);
+  roleRef.current = role;
   const currentRole = ROLES[role];
+
+  useEffect(() => {
+    if (googleClientId) return;
+    getGoogleAuthConfig()
+      .then((cfg) => {
+        if (cfg?.clientId) setGoogleClientId(cfg.clientId);
+      })
+      .catch(() => {});
+  }, [googleClientId]);
+
+  useEffect(() => {
+    if (!googleClientId || !googleBtnRef.current) return undefined;
+
+    let cancelled = false;
+    const renderButton = () => {
+      if (cancelled || !window.google?.accounts?.id || !googleBtnRef.current) {
+        return;
+      }
+      window.google.accounts.id.initialize({
+        client_id: googleClientId,
+        callback: async (res) => {
+          if (!res?.credential) return;
+          const activeRole = roleRef.current;
+          setLoading(true);
+          setError("");
+          try {
+            const data = await googleSignIn(res.credential, activeRole);
+            setAuthSession(data.token, activeRole);
+            navigate(ROLES[activeRole].dashboard);
+          } catch (err) {
+            setError(err.message || "Google sign-in failed.");
+          } finally {
+            setLoading(false);
+          }
+        },
+      });
+      googleBtnRef.current.innerHTML = "";
+      window.google.accounts.id.renderButton(googleBtnRef.current, {
+        theme: "outline",
+        size: "large",
+        shape: "rectangular",
+        width: googleBtnRef.current.offsetWidth || 360,
+        text: "continue_with",
+      });
+    };
+
+    if (window.google?.accounts?.id) {
+      renderButton();
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    const existingScript = document.querySelector(
+      'script[src="https://accounts.google.com/gsi/client"]',
+    );
+    const script = existingScript || document.createElement("script");
+    if (!existingScript) {
+      script.src = "https://accounts.google.com/gsi/client";
+      script.async = true;
+      script.defer = true;
+      document.head.appendChild(script);
+    }
+    script.addEventListener("load", renderButton);
+    return () => {
+      cancelled = true;
+      script.removeEventListener("load", renderButton);
+    };
+  }, [googleClientId, mode, navigate]);
 
   const updateRole = (event) => {
     setRole(event.target.value);
@@ -65,7 +146,7 @@ export default function AuthPortal() {
   };
 
   const signIn = async (credentials) => {
-    const response = await fetch(`http://localhost:3000/${currentRole.endpoint}/signin`, {
+    const response = await fetch(`${BASE_URL}/${currentRole.endpoint}/signin`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(credentials),
@@ -74,7 +155,7 @@ export default function AuthPortal() {
     if (!response.ok || !data.token) {
       throw new Error(data.message || "Sign in failed. Please check your details.");
     }
-    localStorage.setItem("authtoken", data.token);
+    setAuthSession(data.token, role);
     navigate(currentRole.dashboard);
   };
 
@@ -87,13 +168,13 @@ export default function AuthPortal() {
       if (mode === "signin") {
         await signIn({ email: form.email, password: form.password });
       } else {
-        const response = await fetch(`http://localhost:3000/${currentRole.endpoint}/signup`, {
+        const response = await fetch(`${BASE_URL}/${currentRole.endpoint}/signup`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(form),
         });
         const data = await response.json();
-        if (!response.ok && data.message !== "User already exists") {
+        if (!response.ok) {
           throw new Error(data.message || "Sign up failed. Please try again.");
         }
         await signIn({ email: form.email, password: form.password });
@@ -111,7 +192,7 @@ export default function AuthPortal() {
         <button className="portal-brand" type="button" onClick={() => navigate("/")}>
           <span>O</span>ST
         </button>
-        <div className="portal-copy">
+        <div className="portal-copy" key={role}>
           <p className="portal-eyebrow">WELCOME TO OST</p>
           <h1>Build what<br /><em>matters.</em></h1>
           <p className="portal-description">{currentRole.description}</p>
@@ -123,7 +204,6 @@ export default function AuthPortal() {
                   <option key={key} value={key}>{item.label}</option>
                 ))}
               </select>
-              <span aria-hidden="true">⌄</span>
             </div>
           </div>
           <div className="role-detail"><span>✦</span><p>{currentRole.detail}</p></div>
@@ -138,7 +218,7 @@ export default function AuthPortal() {
       </section>
 
       <section className="auth-portal-form">
-        <div className="portal-form-inner">
+        <div className="portal-form-inner" key={mode}>
           <div className="form-heading">
             <p className="portal-eyebrow">{mode === "signin" ? "WELCOME BACK" : "GET STARTED"}</p>
             <h2>{mode === "signin" ? `Sign in as ${currentRole.label}` : `Create your ${currentRole.label} account`}</h2>
@@ -167,9 +247,39 @@ export default function AuthPortal() {
               </div>
             )}
             <button className="portal-submit" type="submit" disabled={loading}>
-              {loading ? "Please wait..." : mode === "signin" ? "Continue to OST  ↗" : "Create account  ↗"}
+              {loading ? "Please wait..." : mode === "signin" ? "Continue to OST" : "Create account"}
             </button>
           </form>
+
+          <div className="portal-divider">
+            <span>or</span>
+          </div>
+
+          <div className="google-auth-wrap">
+            {googleClientId ? (
+              <div ref={googleBtnRef} className="google-gsi-slot" />
+            ) : (
+              <div className="google-fallback">
+                <button
+                  type="button"
+                  className="google-fallback-btn"
+                  onClick={() =>
+                    setError(
+                      "Google Sign-In needs GOOGLE_CLIENT_ID in backend/.env (or VITE_GOOGLE_CLIENT_ID in frontend/.env).",
+                    )
+                  }
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.5h6.5a5.5 5.5 0 0 1-2.4 3.6v3h3.9c2.3-2.1 3.5-5.2 3.5-8.8z" />
+                    <path fill="#34A853" d="M12 24c3.2 0 6-1.1 8-2.9l-3.9-3c-1.1.7-2.5 1.2-4.1 1.2-3.1 0-5.8-2.1-6.7-5H1.3v3.1A12 12 0 0 0 12 24z" />
+                    <path fill="#FBBC05" d="M5.3 14.3a7.2 7.2 0 0 1 0-4.6V6.6H1.3a12 12 0 0 0 0 10.8l4-3.1z" />
+                    <path fill="#EA4335" d="M12 4.8c1.8 0 3.3.6 4.6 1.8l3.4-3.4A12 12 0 0 0 1.3 6.6l4 3.1c.9-2.9 3.6-4.9 6.7-4.9z" />
+                  </svg>
+                  <span>Continue with Google ({currentRole.label})</span>
+                </button>
+              </div>
+            )}
+          </div>
 
           <p className="portal-switch">
             {mode === "signin" ? "New to OST?" : "Already have an account?"}{" "}

@@ -1,8 +1,9 @@
 import React, { useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { BASE_URL, setAuthSession } from "../../dashboard/api";
 import "./inovator_signin.css";
 
-function Inovator_signin() {
+function InovatorSignin() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -14,7 +15,8 @@ function Inovator_signin() {
   };
 
   async function handleSubmit(e) {
-    e.preventDefault(); // Stop default form submission
+    e.preventDefault();
+    setError("");
 
     if (!email || !password) {
       setError("Please fill all the fields");
@@ -29,30 +31,24 @@ function Inovator_signin() {
       return;
     }
 
-    const data = { email, password };
-    const options = {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        accept: "application/json",
-      },
-      body: JSON.stringify(data),
-    };
-
     try {
-      const response = await fetch(
-        "http://localhost:3000/inovator/signin",
-        options,
-      );
+      const response = await fetch(`${BASE_URL}/inovator/signin`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          accept: "application/json",
+        },
+        body: JSON.stringify({ email, password }),
+      });
       if (response.ok) {
         const result = await response.json();
-        localStorage.setItem("authtoken", result.token);
+        setAuthSession(result.token, "inovator");
         navigate("/inovator/dashboard");
       } else {
         const errorResult = await response.json();
         setError(errorResult.message || "Sign in failed, please try again.");
       }
-    } catch (error) {
+    } catch {
       setError("An error occurred, please try again later.");
     }
   }
@@ -65,6 +61,7 @@ function Inovator_signin() {
         </div>
         <div className="auth-form">
           <form onSubmit={handleSubmit}>
+            {error && <div className="error-message">{error}</div>}
             <div className="form-group">
               <label htmlFor="email">Email</label>
               <input
@@ -95,18 +92,19 @@ function Inovator_signin() {
           </form>
         </div>
         <div className="auth-footer">
-          <p style={{ color: "red" }}>{error}</p>
           <p>
             Don't have an account?{" "}
             <button
+              type="button"
               className="auth-link"
-              onClick={() => navigate("/inovator_signup")}
+              onClick={() => navigate("/inovator/signup")}
             >
               Sign Up here
             </button>
           </p>
           <p>
             <button
+              type="button"
               className="back-link"
               onClick={() => navigate("/continue_as")}
             >
@@ -119,4 +117,4 @@ function Inovator_signin() {
   );
 }
 
-export default Inovator_signin;
+export default InovatorSignin;

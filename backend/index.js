@@ -15,7 +15,7 @@ const { mongodb_url, port, validateConfig } = require("./config.js");
 const { initSocket } = require("./socket.js");
 
 // Middleware
-app.use(express.json());
+app.use(express.json({ limit: "2mb" }));
 app.use(
   cors({
     origin: ["http://localhost:5173", `http://localhost:${port || 3000}`],

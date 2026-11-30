@@ -13,7 +13,9 @@ const inovatorSchema = new Schema(
       lowercase: true,
       trim: true,
     },
-    password: { type: String, required: true },
+    password: { type: String, default: "" },
+    googleId: { type: String, default: "" },
+    avatar: { type: String, default: "" },
     education: { type: String, trim: true, default: "" },
     skills: { type: String, trim: true, default: "" },
     experience: { type: String, trim: true, default: "" },
@@ -33,7 +35,9 @@ const investorSchema = new Schema(
       lowercase: true,
       trim: true,
     },
-    password: { type: String, required: true },
+    password: { type: String, default: "" },
+    googleId: { type: String, default: "" },
+    avatar: { type: String, default: "" },
     education: { type: String, trim: true, default: "" },
     skills: { type: String, trim: true, default: "" },
     experience: { type: String, trim: true, default: "" },
@@ -53,7 +57,9 @@ const freelancerSchema = new Schema(
       lowercase: true,
       trim: true,
     },
-    password: { type: String, required: true },
+    password: { type: String, default: "" },
+    googleId: { type: String, default: "" },
+    avatar: { type: String, default: "" },
     skill_stack: { type: String, trim: true, default: "" },
     education: { type: String, trim: true, default: "" },
     experience: { type: String, trim: true, default: "" },
@@ -98,12 +104,18 @@ const joinTeamSchema = new Schema({
   name: String,
   email: String,
   role: String,
+  skill_stack: { type: String, default: "" },
   education: String,
   about_you: String,
   experience: String,
   why_do_want_to_join: String,
   what_can_you_do: String,
   anything_to_say: String,
+  status: {
+    type: String,
+    enum: ["pending", "accepted", "declined"],
+    default: "pending",
+  },
   my_id: ObjectId,
   idea_id: ObjectId,
   inovator_id: ObjectId,
@@ -113,10 +125,38 @@ const joinTeamSchema = new Schema({
   },
 });
 
+const teamGroupSchema = new Schema(
+  {
+    name: { type: String, required: true, trim: true },
+    ideaId: { type: ObjectId, required: true, unique: true },
+    ownerId: { type: ObjectId, required: true },
+    members: [
+      {
+        userId: { type: ObjectId, required: true },
+        role: { type: String, default: "inovator" },
+        name: { type: String, default: "" },
+        joinedAt: { type: Date, default: Date.now },
+      },
+    ],
+  },
+  { timestamps: true },
+);
+
+const teamMessageSchema = new Schema({
+  groupId: { type: ObjectId, required: true, index: true },
+  senderId: { type: ObjectId, required: true },
+  senderName: { type: String, default: "" },
+  senderAvatar: { type: String, default: "" },
+  message: { type: String, required: true },
+  isSystem: { type: Boolean, default: false },
+  createdAt: { type: Date, default: Date.now },
+});
+
 const chatMessageSchema = new Schema({
   from: { type: ObjectId, required: true },
   to: { type: ObjectId, required: true },
   message: { type: String, required: true },
+  read: { type: Boolean, default: false },
   createdAt: { type: Date, default: Date.now },
 });
 
@@ -156,6 +196,8 @@ const FollowModel = mongoose.model("follows", followSchema);
 const LikeModel = mongoose.model("likes", likeSchema);
 const CommentModel = mongoose.model("comments", commentSchema);
 const SavedModel = mongoose.model("saves", savedSchema);
+const TeamGroupModel = mongoose.model("team_groups", teamGroupSchema);
+const TeamMessageModel = mongoose.model("team_messages", teamMessageSchema);
 
 module.exports = {
   InovatorModel,
@@ -169,4 +211,6 @@ module.exports = {
   LikeModel,
   CommentModel,
   SavedModel,
+  TeamGroupModel,
+  TeamMessageModel,
 };

@@ -1,7 +1,22 @@
-const BASE_URL = "http://localhost:3000";
+export const BASE_URL =
+  import.meta.env.VITE_BACKEND_URL || "http://localhost:3000";
 
 export function getAuthToken() {
   return localStorage.getItem("authtoken") || "";
+}
+
+export function getAuthRole() {
+  return localStorage.getItem("authrole") || "";
+}
+
+export function setAuthSession(token, role) {
+  if (token) localStorage.setItem("authtoken", token);
+  if (role) localStorage.setItem("authrole", role);
+}
+
+export function clearAuthSession() {
+  localStorage.removeItem("authtoken");
+  localStorage.removeItem("authrole");
 }
 
 export async function apiFetch(path, options = {}) {
@@ -23,52 +38,121 @@ export async function apiFetch(path, options = {}) {
   if (!response.ok) {
     const message =
       typeof data === "string" ? data : data.message || "Request failed";
-    throw new Error(message);
+    const err = new Error(message);
+    err.status = response.status;
+    throw err;
   }
 
   return data;
 }
 
-// Social actions
-export async function toggleFollow(targetId) {
+// Profile endpoints
+export function getMyProfile(role) {
+  return apiFetch(`/${role}/me`);
+}
+
+export function updateMyProfile(role, updates) {
+  return apiFetch(`/${role}/me`, {
+    method: "PUT",
+    body: JSON.stringify(updates),
+  });
+}
+
+// Social actions & hydration
+export function getSocialState() {
+  return apiFetch("/social/me");
+}
+
+export function toggleFollow(targetId) {
   return apiFetch("/social/follow", {
     method: "POST",
     body: JSON.stringify({ targetId }),
   });
 }
 
-export async function unfollow(targetId) {
+export function unfollow(targetId) {
   return apiFetch("/social/follow", {
     method: "DELETE",
     body: JSON.stringify({ targetId }),
   });
 }
 
-export async function toggleLike(ideaId) {
+export function toggleLike(ideaId) {
   return apiFetch(`/social/ideas/${ideaId}/like`, {
     method: "POST",
   });
 }
 
-export async function unlike(ideaId) {
+export function unlike(ideaId) {
   return apiFetch(`/social/ideas/${ideaId}/like`, {
     method: "DELETE",
   });
 }
 
-export async function addComment(ideaId, text) {
+export function getComments(ideaId) {
+  return apiFetch(`/social/ideas/${ideaId}/comments`);
+}
+
+export function addComment(ideaId, text) {
   return apiFetch(`/social/ideas/${ideaId}/comment`, {
     method: "POST",
     body: JSON.stringify({ text }),
   });
 }
 
-export async function toggleSave(ideaId) {
+export function toggleSave(ideaId) {
   return apiFetch(`/social/ideas/${ideaId}/save`, {
     method: "POST",
   });
 }
 
-export async function getStats(userId) {
+export function getConversations() {
+  return apiFetch("/social/conversations");
+}
+
+export function getMessages(peerId) {
+  return apiFetch(`/social/messages/${peerId}`);
+}
+
+export function getStats(userId) {
   return apiFetch(`/social/users/${userId}/stats`);
+}
+
+export function getGoogleAuthConfig() {
+  return apiFetch("/social/auth/google-config");
+}
+
+export function googleSignIn(credential, role) {
+  return apiFetch("/social/auth/google", {
+    method: "POST",
+    body: JSON.stringify({ credential, role }),
+  });
+}
+
+export function acceptJoinRequest(requestId, options = {}) {
+  return apiFetch(`/inovator/join_requests/${requestId}/accept`, {
+    method: "POST",
+    body: JSON.stringify(options),
+  });
+}
+
+export function declineJoinRequest(requestId) {
+  return apiFetch(`/inovator/join_requests/${requestId}/decline`, {
+    method: "POST",
+  });
+}
+
+export function getTeams() {
+  return apiFetch("/social/teams");
+}
+
+export function getTeamMessages(groupId) {
+  return apiFetch(`/social/teams/${groupId}/messages`);
+}
+
+export function sendTeamMessage(groupId, message) {
+  return apiFetch(`/social/teams/${groupId}/messages`, {
+    method: "POST",
+    body: JSON.stringify({ message }),
+  });
 }

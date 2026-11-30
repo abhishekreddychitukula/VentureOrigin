@@ -17,6 +17,18 @@ const {
 } = require("../db.js");
 const { inovator_secret_token } = require("../config.js");
 const { inovatorauth } = require("../authwares/inovatorauth.js");
+const { getIo } = require("../socket.js");
+const {
+  TeamGroupModel,
+  TeamMessageModel,
+} = require("../db.js");
+const {
+  isValidObjectId,
+  validateAvatar,
+  findUsersMap,
+  enrichIdeas,
+  handleJoinTeamRequest,
+} = require("../utils/helpers.js");
 
 inovatorRouter.post("/signup", async (req, res) => {
   const email = String(req.body?.email || "").trim().toLowerCase();
@@ -74,6 +86,11 @@ inovatorRouter.post("/signin", async (req, res) => {
     if (!inovator) {
       return res.status(404).json({ message: "No user found, Signup first" });
     }
+    if (!inovator.password) {
+      return res
+        .status(401)
+        .json({ message: "This account uses Google Sign-In. Please continue with Google." });
+    }
     const isPasswordValid = await bcrypt.compare(password, inovator.password);
     if (isPasswordValid) {
       const id = inovator._id;
@@ -116,6 +133,13 @@ inovatorRouter.put("/me", inovatorauth, async (req, res) => {
       }
     },
   );
+  if (req.body?.avatar !== undefined) {
+    try {
+      updates.avatar = validateAvatar(req.body.avatar);
+    } catch (err) {
+      return res.status(400).json({ message: err.message });
+    }
+  }
   if (Object.keys(updates).length === 0) {
     return res.status(400).json({ message: "No profile fields to update" });
   }
@@ -299,32 +323,7 @@ inovatorRouter.get("/mvp_applications", inovatorauth, async (req, res) => {
 inovatorRouter.get("/ideas", inovatorauth, async (req, res) => {
   try {
     const ideas = await IdeaModel.find().sort({ createdAt: -1 }).lean();
-    const authorIds = [
-      ...new Set(
-        ideas
-          .map((item) => item.inovatorId)
-          .filter((id) => id && mongoose.Types.ObjectId.isValid(String(id)))
-          .map((id) => String(id)),
-      ),
-    ];
-    const authors = authorIds.length
-      ? await InovatorModel.find({ _id: { $in: authorIds } })
-          .select("firstname lastname")
-          .lean()
-      : [];
-    const authorMap = new Map(
-      authors.map((a) => [
-        String(a._id),
-        `${a.firstname || ""} ${a.lastname || ""}`.trim(),
-      ]),
-    );
-    const results = ideas.map((item) => {
-      const authorName = authorMap.get(String(item.inovatorId)) || "";
-      return {
-        ...item,
-        ...(authorName ? { authorName } : {}),
-      };
-    });
+    const results = await enrichIdeas(ideas);
     res.json({ results });
   } catch (err) {
     res
@@ -333,76 +332,226 @@ inovatorRouter.get("/ideas", inovatorauth, async (req, res) => {
   }
 });
 
-inovatorRouter.post("/join_team", inovatorauth, async (req, res) => {
-  const {
-    name,
-    email,
-    education,
-    role,
-    experience,
-    about_you,
-    why_do_want_to_join,
-    what_can_you_do,
-    anything_to_say,
-    idea_id,
-    idea_title,
-  } = req.body || {};
-  const myId = req.inovatorId;
-
-  if (!name || !email || (!idea_id && !idea_title)) {
-    return res
-      .status(400)
-      .json({ message: "Name, email, and idea are required" });
-  }
-  if (idea_id && !mongoose.Types.ObjectId.isValid(String(idea_id))) {
-    return res.status(400).json({ message: "Invalid idea_id" });
-  }
-
-  try {
-    const idea = idea_id
-      ? await IdeaModel.findById(idea_id, { _id: true, inovatorId: true })
-      : await IdeaModel.findOne(
-          { title: String(idea_title).trim() },
-          { _id: true, inovatorId: true },
-        );
-    if (!idea) {
-      return res.status(404).json({ message: "Idea not found" });
-    }
-    await JoinRequestModel.create({
-      name,
-      email,
-      education,
-      role,
-      experience,
-      about_you,
-      why_do_want_to_join,
-      what_can_you_do,
-      anything_to_say,
-      my_id: myId,
-      idea_id: idea._id,
-      inovator_id: idea.inovatorId,
-    });
-    res.json({ message: "Request sent!!" });
-  } catch (err) {
-    res
-      .status(500)
-      .json({ message: "Internal Server Error", error: err.message });
-  }
-});
+inovatorRouter.post("/join_team", inovatorauth, (req, res) =>
+  handleJoinTeamRequest(req, res, req.inovatorId, "inovator"),
+);
 
 inovatorRouter.get("/join_requests", inovatorauth, async (req, res) => {
   const inovatorId = req.inovatorId;
   try {
     const requests = await JoinRequestModel.find({
       inovator_id: inovatorId,
-    }).sort({ createdAt: -1 });
-    res.json({ requests });
+    })
+      .sort({ createdAt: -1 })
+      .lean();
+
+    const ideaIds = [
+      ...new Set(
+        requests
+          .map((r) => r.idea_id)
+          .filter((id) => isValidObjectId(id))
+          .map((id) => String(id)),
+      ),
+    ];
+    const [ideasList, groupsList, usersMap] = await Promise.all([
+      ideaIds.length
+        ? IdeaModel.find({ _id: { $in: ideaIds } }).select("title").lean()
+        : [],
+      ideaIds.length
+        ? TeamGroupModel.find({ ideaId: { $in: ideaIds } })
+            .select("_id ideaId name")
+            .lean()
+        : [],
+      findUsersMap(requests.map((r) => r.my_id)),
+    ]);
+
+    const ideaMap = new Map(ideasList.map((i) => [String(i._id), i.title]));
+    const groupMap = new Map(groupsList.map((g) => [String(g.ideaId), g]));
+
+    const enriched = requests.map((r) => {
+      const group = groupMap.get(String(r.idea_id));
+      const sender = usersMap.get(String(r.my_id));
+      return {
+        ...r,
+        status: r.status || "pending",
+        ideaTitle: ideaMap.get(String(r.idea_id)) || "Project Idea",
+        hasGroup: Boolean(group),
+        groupId: group ? String(group._id) : null,
+        groupName: group?.name || null,
+        applicantAvatar: sender?.avatar || "",
+      };
+    });
+    res.json({ requests: enriched });
   } catch (err) {
     res
       .status(500)
       .json({ message: "Internal Server Error", error: err.message });
   }
 });
+
+inovatorRouter.post(
+  "/join_requests/:requestId/accept",
+  inovatorauth,
+  async (req, res) => {
+    const { requestId } = req.params;
+    const ownerId = req.inovatorId;
+    const createGroup = Boolean(req.body?.createGroup);
+    const customGroupName = String(req.body?.groupName || "").trim();
+
+    if (!isValidObjectId(requestId)) {
+      return res.status(400).json({ message: "Invalid request id" });
+    }
+
+    try {
+      const request = await JoinRequestModel.findById(requestId);
+      if (!request) {
+        return res.status(404).json({ message: "Join request not found" });
+      }
+      if (String(request.inovator_id) !== String(ownerId)) {
+        return res
+          .status(403)
+          .json({ message: "Only the idea owner can accept join requests" });
+      }
+
+      const [idea, ownerDoc] = await Promise.all([
+        IdeaModel.findById(request.idea_id).select("title").lean(),
+        InovatorModel.findById(ownerId).select("firstname lastname email").lean(),
+      ]);
+      const ideaTitle = idea?.title || "Startup Team";
+      const ownerName =
+        `${ownerDoc?.firstname || ""} ${ownerDoc?.lastname || ""}`.trim() ||
+        ownerDoc?.email ||
+        "Founder";
+
+      let group = await TeamGroupModel.findOne({ ideaId: request.idea_id });
+
+      if (!group && !createGroup) {
+        return res.json({
+          needsGroupCreation: true,
+          requestId: String(request._id),
+          ideaId: String(request.idea_id),
+          ideaTitle,
+          suggestedGroupName: ideaTitle,
+          applicantName: request.name || "Member",
+        });
+      }
+
+      let groupCreated = false;
+      const applicantId = request.my_id;
+      const applicantRole = request.role || "member";
+      const applicantName = request.name || "Member";
+
+      if (!group) {
+        const groupName = customGroupName || ideaTitle;
+        const initialMembers = [
+          { userId: ownerId, role: "inovator", name: ownerName },
+        ];
+        if (applicantId && String(applicantId) !== String(ownerId)) {
+          initialMembers.push({
+            userId: applicantId,
+            role: applicantRole,
+            name: applicantName,
+          });
+        }
+        group = await TeamGroupModel.create({
+          name: groupName,
+          ideaId: request.idea_id,
+          ownerId,
+          members: initialMembers,
+        });
+        groupCreated = true;
+
+        await TeamMessageModel.create({
+          groupId: group._id,
+          senderId: ownerId,
+          senderName: ownerName,
+          message: `${ownerName} created team group "${group.name}". ${applicantName} joined the team.`,
+          isSystem: true,
+        });
+      } else {
+        const alreadyMember = group.members.some(
+          (m) => String(m.userId) === String(applicantId),
+        );
+        if (applicantId && !alreadyMember) {
+          group.members.push({
+            userId: applicantId,
+            role: applicantRole,
+            name: applicantName,
+          });
+          await group.save();
+
+          await TeamMessageModel.create({
+            groupId: group._id,
+            senderId: applicantId,
+            senderName: applicantName,
+            message: `${applicantName} joined the team.`,
+            isSystem: true,
+          });
+        }
+      }
+
+      request.status = "accepted";
+      await request.save();
+
+      const io = getIo();
+      if (io) {
+        const memberIds = [
+          String(ownerId),
+          ...group.members.map((m) => String(m.userId)),
+        ];
+        [...new Set(memberIds)].forEach((uid) => {
+          io.to(uid).emit("team_updated", {
+            groupId: String(group._id),
+            ideaId: String(group.ideaId),
+            requestId: String(request._id),
+          });
+        });
+      }
+
+      return res.json({
+        accepted: true,
+        groupCreated,
+        group,
+        message: groupCreated
+          ? `Created "${group.name}" and added ${applicantName}`
+          : `Added ${applicantName} to "${group.name}"`,
+      });
+    } catch (err) {
+      return res
+        .status(500)
+        .json({ message: "Internal Server Error", error: err.message });
+    }
+  },
+);
+
+inovatorRouter.post(
+  "/join_requests/:requestId/decline",
+  inovatorauth,
+  async (req, res) => {
+    const { requestId } = req.params;
+    if (!isValidObjectId(requestId)) {
+      return res.status(400).json({ message: "Invalid request id" });
+    }
+    try {
+      const request = await JoinRequestModel.findById(requestId);
+      if (!request) {
+        return res.status(404).json({ message: "Join request not found" });
+      }
+      if (String(request.inovator_id) !== String(req.inovatorId)) {
+        return res
+          .status(403)
+          .json({ message: "Only the idea owner can decline join requests" });
+      }
+      request.status = "declined";
+      await request.save();
+      res.json({ declined: true, message: "Request declined" });
+    } catch (err) {
+      res
+        .status(500)
+        .json({ message: "Internal Server Error", error: err.message });
+    }
+  },
+);
 
 inovatorRouter.get("/search_user", inovatorauth, async (req, res) => {
   const searchTerm = String(req.query?.name ?? req.body?.name ?? "").trim();

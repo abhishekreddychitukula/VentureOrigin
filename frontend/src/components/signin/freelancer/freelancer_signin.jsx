@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
+import { BASE_URL, setAuthSession } from "../../dashboard/api";
 import "./freelancer_signin.css";
 
 const FreelancerSignin = ({ onLogin = () => {} }) => {
@@ -24,7 +25,7 @@ const FreelancerSignin = ({ onLogin = () => {} }) => {
     setError("");
 
     try {
-      const response = await fetch("http://localhost:3000/freelancer/signin", {
+      const response = await fetch(`${BASE_URL}/freelancer/signin`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -36,12 +37,12 @@ const FreelancerSignin = ({ onLogin = () => {} }) => {
 
       if (response.ok && data.token) {
         onLogin(data.token, "freelancer");
-        localStorage.setItem("authtoken", data.token);
+        setAuthSession(data.token, "freelancer");
         navigate("/freelancer/dashboard");
       } else {
         setError(data.message || "Sign in failed");
       }
-    } catch (err) {
+    } catch {
       setError("Network error. Please try again.");
     } finally {
       setLoading(false);
@@ -93,7 +94,7 @@ const FreelancerSignin = ({ onLogin = () => {} }) => {
         <div className="auth-footer">
           <p>
             Don't have an account?{" "}
-            <Link to="/freelancer_signup" className="auth-link">
+            <Link to="/freelancer/signup" className="auth-link">
               Sign up here
             </Link>
           </p>

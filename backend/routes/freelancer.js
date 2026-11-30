@@ -11,9 +11,16 @@ const {
   IdeaModel,
   ApplicationModel,
   JoinRequestModel,
+  CommentModel,
+  LikeModel,
 } = require("../db.js");
 const { freelancer_secret_token } = require("../config.js");
 const { freelancerauth } = require("../authwares/freelancerauth.js");
+const {
+  validateAvatar,
+  enrichIdeas,
+  handleJoinTeamRequest,
+} = require("../utils/helpers.js");
 
 freelancerRouter.post("/signup", async (req, res) => {
   const email = String(req.body?.email || "").trim().toLowerCase();
@@ -76,6 +83,11 @@ freelancerRouter.post("/signin", async (req, res) => {
     if (!freelancer) {
       return res.status(404).json({ message: "No user found, Signup first" });
     }
+    if (!freelancer.password) {
+      return res
+        .status(401)
+        .json({ message: "This account uses Google Sign-In. Please continue with Google." });
+    }
     const isPasswordValid = await bcrypt.compare(
       password,
       freelancer.password,
@@ -127,6 +139,13 @@ freelancerRouter.put("/me", freelancerauth, async (req, res) => {
       updates[field] = String(req.body[field]).trim();
     }
   });
+  if (req.body?.avatar !== undefined) {
+    try {
+      updates.avatar = validateAvatar(req.body.avatar);
+    } catch (err) {
+      return res.status(400).json({ message: err.message });
+    }
+  }
   if (Object.keys(updates).length === 0) {
     return res.status(400).json({ message: "No profile fields to update" });
   }
@@ -155,32 +174,7 @@ freelancerRouter.put("/me", freelancerauth, async (req, res) => {
 freelancerRouter.get("/ideas", freelancerauth, async (req, res) => {
   try {
     const ideas = await IdeaModel.find().sort({ createdAt: -1 }).lean();
-    const authorIds = [
-      ...new Set(
-        ideas
-          .map((item) => item.inovatorId)
-          .filter((id) => id && mongoose.Types.ObjectId.isValid(String(id)))
-          .map((id) => String(id)),
-      ),
-    ];
-    const authors = authorIds.length
-      ? await InovatorModel.find({ _id: { $in: authorIds } })
-          .select("firstname lastname")
-          .lean()
-      : [];
-    const authorMap = new Map(
-      authors.map((a) => [
-        String(a._id),
-        `${a.firstname || ""} ${a.lastname || ""}`.trim(),
-      ]),
-    );
-    const results = ideas.map((item) => {
-      const authorName = authorMap.get(String(item.inovatorId)) || "";
-      return {
-        ...item,
-        ...(authorName ? { authorName } : {}),
-      };
-    });
+    const results = await enrichIdeas(ideas);
     res.json({ results });
   } catch (err) {
     res
@@ -284,61 +278,8 @@ freelancerRouter.post("/mvp_application", freelancerauth, async (req, res) => {
   }
 });
 
-freelancerRouter.post("/join_team", freelancerauth, async (req, res) => {
-  const {
-    name,
-    email,
-    education,
-    role,
-    experience,
-    about_you,
-    why_do_want_to_join,
-    what_can_you_do,
-    anything_to_say,
-    idea_id,
-    idea_title,
-  } = req.body || {};
-  const myId = req.freelancerId;
-
-  if (!name || !email || (!idea_id && !idea_title)) {
-    return res
-      .status(400)
-      .json({ message: "Name, email, and idea are required" });
-  }
-  if (idea_id && !mongoose.Types.ObjectId.isValid(String(idea_id))) {
-    return res.status(400).json({ message: "Invalid idea_id" });
-  }
-
-  try {
-    const idea = idea_id
-      ? await IdeaModel.findById(idea_id, { _id: true, inovatorId: true })
-      : await IdeaModel.findOne(
-          { title: String(idea_title).trim() },
-          { _id: true, inovatorId: true },
-        );
-    if (!idea) {
-      return res.status(404).json({ message: "Idea not found" });
-    }
-    await JoinRequestModel.create({
-      name,
-      email,
-      education,
-      role,
-      experience,
-      about_you,
-      why_do_want_to_join,
-      what_can_you_do,
-      anything_to_say,
-      my_id: myId,
-      idea_id: idea._id,
-      inovator_id: idea.inovatorId,
-    });
-    res.json({ message: "Request sent!!" });
-  } catch (err) {
-    res
-      .status(500)
-      .json({ message: "Internal Server Error", error: err.message });
-  }
-});
+freelancerRouter.post("/join_team", freelancerauth, (req, res) =>
+  handleJoinTeamRequest(req, res, req.freelancerId, "freelancer"),
+);
 
 module.exports = { freelancerRouter };
