@@ -8,10 +8,25 @@ const freelancer_secret_token = process.env.freelancer_secret_token;
 const mongodb_url = process.env.mongodb_url;
 const port = process.env.port;
 
+function validateConfig() {
+  const missing = [];
+  if (!mongodb_url) missing.push("mongodb_url");
+  if (!inovator_secret_token) missing.push("inovator_secret_token");
+  if (!investor_secret_token) missing.push("investor_secret_token");
+  if (!freelancer_secret_token) missing.push("freelancer_secret_token");
+
+  if (missing.length > 0) {
+    throw new Error(
+      `Missing required environment variables in backend/.env: ${missing.join(", ")}`,
+    );
+  }
+}
+
 module.exports = {
   inovator_secret_token,
   investor_secret_token,
   freelancer_secret_token,
   mongodb_url,
   port,
+  validateConfig,
 };

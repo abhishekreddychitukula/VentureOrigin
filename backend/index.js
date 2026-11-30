@@ -11,7 +11,7 @@ dns.setServers(["8.8.8.8", "8.8.4.4","0.0.0.0"]);
 
 // Load environment variables
 dotenv.config({ path: path.join(__dirname, ".env") });
-const { mongodb_url, port } = require("./config.js");
+const { mongodb_url, port, validateConfig } = require("./config.js");
 const { initSocket } = require("./socket.js");
 
 // Middleware
@@ -46,6 +46,7 @@ app.use((err, req, res, next) => {
 // MongoDB connection and server start
 async function main() {
   try {
+    validateConfig();
     let connectedUri = mongodb_url;
     console.log("Connecting to MongoDB at:", connectedUri);
     await mongoose
