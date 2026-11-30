@@ -7,7 +7,7 @@ const mongoose = require("mongoose");
 const http = require("http");
 const dns = require("node:dns");
 
-dns.setServers(["8.8.8.8", "8.8.4.4","0.0.0.0"]);
+dns.setServers(["8.8.8.8", "8.8.4.4"]);
 
 // Load environment variables
 dotenv.config({ path: path.join(__dirname, ".env") });
