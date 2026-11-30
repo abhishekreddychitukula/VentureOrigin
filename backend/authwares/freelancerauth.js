@@ -2,7 +2,12 @@ const jwt = require("jsonwebtoken");
 const { freelancer_secret_token } = require("../config");
 
 function freelancerauth(req, res, next) {
-  const authtoken = req.headers.authtoken;
+  const authHeader = req.headers.authorization;
+  const authtoken =
+    req.headers.authtoken ||
+    (authHeader && authHeader.startsWith("Bearer ")
+      ? authHeader.slice(7).trim()
+      : "");
   if (!authtoken) {
     return res.status(401).json({ message: "Token not found" });
   }

@@ -2,28 +2,65 @@ const mongoose = require("mongoose");
 const Schema = mongoose.Schema;
 const ObjectId = Schema.ObjectId;
 
-const inovatorSchema = new Schema({
-  firstname: String,
-  lastname: String,
-  email: { type: String, unique: true },
-  password: String,
-});
+const inovatorSchema = new Schema(
+  {
+    firstname: { type: String, trim: true, default: "" },
+    lastname: { type: String, trim: true, default: "" },
+    email: {
+      type: String,
+      unique: true,
+      required: true,
+      lowercase: true,
+      trim: true,
+    },
+    password: { type: String, required: true },
+    education: { type: String, trim: true, default: "" },
+    skills: { type: String, trim: true, default: "" },
+    experience: { type: String, trim: true, default: "" },
+    bio: { type: String, trim: true, default: "" },
+  },
+  { timestamps: true },
+);
 
-const investorSchema = new Schema({
-  firstname: String,
-  lastname: String,
-  email: { type: String, unique: true },
-  password: String,
-});
+const investorSchema = new Schema(
+  {
+    firstname: { type: String, trim: true, default: "" },
+    lastname: { type: String, trim: true, default: "" },
+    email: {
+      type: String,
+      unique: true,
+      required: true,
+      lowercase: true,
+      trim: true,
+    },
+    password: { type: String, required: true },
+    education: { type: String, trim: true, default: "" },
+    skills: { type: String, trim: true, default: "" },
+    experience: { type: String, trim: true, default: "" },
+    bio: { type: String, trim: true, default: "" },
+  },
+  { timestamps: true },
+);
 
-const freelancerSchema = new Schema({
-  firstname: String,
-  lastname: String,
-  email: { type: String, unique: true },
-  password: String,
-  skill_stack: String,
-  education: String,
-});
+const freelancerSchema = new Schema(
+  {
+    firstname: { type: String, trim: true, default: "" },
+    lastname: { type: String, trim: true, default: "" },
+    email: {
+      type: String,
+      unique: true,
+      required: true,
+      lowercase: true,
+      trim: true,
+    },
+    password: { type: String, required: true },
+    skill_stack: { type: String, trim: true, default: "" },
+    education: { type: String, trim: true, default: "" },
+    experience: { type: String, trim: true, default: "" },
+    bio: { type: String, trim: true, default: "" },
+  },
+  { timestamps: true },
+);
 
 const applicationSchema = new Schema({
   name: String,
@@ -35,10 +72,14 @@ const applicationSchema = new Schema({
   idea_id: ObjectId,
   freelancer_id: ObjectId,
   inovator_id: ObjectId,
+  createdAt: {
+    type: Date,
+    default: Date.now,
+  },
 });
 
 const ideaSchema = new Schema({
-  title: { type: String, unique: true },
+  title: { type: String, unique: true, required: true, trim: true },
   idea: String,
   problem_statment: String,
   description: String,
@@ -66,6 +107,10 @@ const joinTeamSchema = new Schema({
   my_id: ObjectId,
   idea_id: ObjectId,
   inovator_id: ObjectId,
+  createdAt: {
+    type: Date,
+    default: Date.now,
+  },
 });
 
 const chatMessageSchema = new Schema({
