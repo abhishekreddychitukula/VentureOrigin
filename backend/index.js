@@ -11,17 +11,34 @@ dns.setServers(["8.8.8.8", "8.8.4.4"]);
 
 // Load environment variables
 dotenv.config({ path: path.join(__dirname, ".env") });
-const { mongodb_url, port, validateConfig } = require("./config.js");
+const { mongodb_url, port, frontend_url, validateConfig } = require("./config.js");
 const { initSocket } = require("./socket.js");
+
+const extraOrigins = frontend_url
+  ? frontend_url
+      .split(",")
+      .map((u) => u.trim().replace(/\/+$/, ""))
+      .filter(Boolean)
+  : [];
+
+const corsOrigins = [
+  "http://localhost:5173",
+  `http://localhost:${port || 3000}`,
+  ...extraOrigins,
+];
 
 // Middleware
 app.use(express.json({ limit: "2mb" }));
 app.use(
   cors({
-    origin: ["http://localhost:5173", `http://localhost:${port || 3000}`],
+    origin: corsOrigins,
     credentials: true,
   }),
 );
+
+app.get("/health", (req, res) => {
+  res.json({ ok: true });
+});
 
 // Routes
 const { inovatorRouter } = require("./routes/inovator.js");
@@ -60,10 +77,7 @@ async function main() {
       });
 
     const server = http.createServer(app);
-    initSocket(server, [
-      "http://localhost:5173",
-      `http://localhost:${port || 3000}`,
-    ]);
+    initSocket(server, corsOrigins);
 
     server.listen(port || 3000, () => {
       console.log(`Server running on port ${port || 3000}`);

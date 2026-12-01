@@ -6,7 +6,10 @@ const inovator_secret_token =
 const investor_secret_token = process.env.investor_secret_token;
 const freelancer_secret_token = process.env.freelancer_secret_token;
 const mongodb_url = process.env.mongodb_url;
-const port = process.env.port;
+const port = process.env.PORT || process.env.port;
+const frontend_url = String(process.env.FRONTEND_URL || "")
+  .trim()
+  .replace(/\/+$/, "");
 const google_client_id =
   process.env.GOOGLE_CLIENT_ID || process.env.VITE_GOOGLE_CLIENT_ID || "";
 
@@ -30,6 +33,7 @@ module.exports = {
   freelancer_secret_token,
   mongodb_url,
   port,
+  frontend_url,
   google_client_id,
   validateConfig,
 };
